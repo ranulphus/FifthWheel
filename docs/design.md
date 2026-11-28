@@ -105,7 +105,9 @@ under the name, with DRIVE, GARAGE, OPTIONS, JOYSTICK SET-UP and QUIT.
 Esc while driving pauses (RESUME, OPTIONS, JOYSTICK SET-UP, QUIT); the
 world waits under every screen. The options set the detail preset, the
 screen size (from the next start: the game hands it to the kit as
-`-mode`), vsync, the volume and the governor, and keep them in
+`-mode`), the colour depth (16 or 32-bit where DOS-GL offers both at that
+size, from the next start as `-colour`; 16 unless chosen; the owner,
+2026-11-27), vsync, the volume and the governor, and keep them in
 `FWHEEL.CFG`. Tests, replays and recordings start driving at once (a test
 can ask for `-title`); while recording or replaying, Esc still quits.
 

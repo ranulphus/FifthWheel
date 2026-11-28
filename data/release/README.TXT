@@ -69,6 +69,7 @@ OPTIONS
 
 DETAIL       LOW, MEDIUM or HIGH: how far you see and how many flourishes.
 SCREEN       the screen size, from the next start.
+COLOUR       16 or 32-bit colour, from the next start, where the card has both.
 VSYNC        wait for the screen's refresh (smoother; turn off if slow).
 VOLUME       the sounds, 0 to 10.
 MUSIC        the music, 0 to 10 (0: none).

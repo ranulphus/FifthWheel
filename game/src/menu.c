@@ -13,8 +13,29 @@
 
 static const char *const title_items[] = { "DRIVE", "GARAGE", "OPTIONS", "JOYSTICK SET-UP", "QUIT" };
 static const char *const pause_items[] = { "RESUME", "OPTIONS", "JOYSTICK SET-UP", "QUIT" };
-enum { OPT_DETAIL, OPT_MODE, OPT_VSYNC, OPT_VOLUME, OPT_MUSIC, OPT_GOVERNOR, OPT_BACK, OPTS };
-static const char *const option_names[OPTS] = { "DETAIL", "SCREEN", "VSYNC", "VOLUME", "MUSIC", "GOVERNOR", "BACK" };
+enum { OPT_DETAIL, OPT_MODE, OPT_COLOUR, OPT_VSYNC, OPT_VOLUME, OPT_MUSIC, OPT_GOVERNOR, OPT_BACK, OPTS };
+static const char *const option_names[OPTS] = { "DETAIL", "SCREEN", "COLOUR", "VSYNC", "VOLUME", "MUSIC", "GOVERNOR",
+                                                "BACK" };
+
+/* The colour depths the chosen screen size offers (dgk: DGK_COLOUR_*; 0 where the platform decides). */
+static int colours_offered(const game *g)
+{
+    if (!g->men.nmodes)
+        return 0;
+    return dgk_app_mode_colours(g->men.modes[g->men.mode][0], g->men.modes[g->men.mode][1]);
+}
+
+/* The depth the next start asks for, as the menu shows it: FWHEEL.CFG's (16 unless set), else what the chosen
+ * size has; where the platform decides, what this screen got. */
+static int colour_shown(const game *g)
+{
+    int want = dgk_cfg_int(&g->cfg, "video.colour", 16) == 32 ? 32 : 16, offered = colours_offered(g);
+    if (!offered)
+        return dgk_app.colour_bits;
+    if (offered & (want == 32 ? DGK_COLOUR_32 : DGK_COLOUR_16))
+        return want;
+    return offered & DGK_COLOUR_32 ? 32 : 16;
+}
 
 static int items_on(int screen)
 {
@@ -93,6 +114,11 @@ static void change(game *g, int dir)
         snprintf(v, sizeof v, "%dx%d", g->men.modes[g->men.mode][0], g->men.modes[g->men.mode][1]);
         dgk_cfg_set(&g->cfg, "video.mode", v);
         break;
+    case OPT_COLOUR:                                 /* from the next start, where the size offers both */
+        if (colours_offered(g) != (DGK_COLOUR_16 | DGK_COLOUR_32))
+            return;
+        dgk_cfg_set_int(&g->cfg, "video.colour", colour_shown(g) == 32 ? 16 : 32);
+        break;
     case OPT_VSYNC:
         dgk_cfg_set_int(&g->cfg, "video.vsync", !dgk_cfg_int(&g->cfg, "video.vsync", 1));
         dgk_app_vsync(dgk_cfg_int(&g->cfg, "video.vsync", 1));
@@ -120,6 +146,7 @@ static void change(game *g, int dir)
     dgk_log("FW-MENU %s %s", option_names[g->men.cursor],
             g->men.cursor == OPT_DETAIL ? detail_name[g->detail_chosen]
             : g->men.cursor == OPT_MODE ? dgk_cfg_get(&g->cfg, "video.mode")
+            : g->men.cursor == OPT_COLOUR ? dgk_cfg_get(&g->cfg, "video.colour")
             : g->men.cursor == OPT_VOLUME ? dgk_cfg_get(&g->cfg, "sound.volume")
             : g->men.cursor == OPT_MUSIC ? dgk_cfg_get(&g->cfg, "sound.music")
             : g->men.cursor == OPT_VSYNC ? dgk_cfg_get(&g->cfg, "video.vsync")
@@ -245,12 +272,13 @@ static void options(game *g)
 {
     char line[48];
     int i;
-    box(90, 100, 460, 280);
-    centred(g, 112, 2.0f, 0xFFD23FFFu, "OPTIONS");
+    /* (eight options since COLOUR: the panel taller, its rows 30 px apart as before) */
+    box(90, 84, 460, 330);
+    centred(g, 96, 2.0f, 0xFFD23FFFu, "OPTIONS");
     for (i = 0; i < OPTS; i++) {
         uint32_t rgba = i == g->men.cursor ? UI_GOLD : 0xFFFFFFFFu;
         if (i == g->men.cursor)
-            pill(100, 160 + i * 30, 440);
+            pill(100, 144 + i * 30, 440);
         const char *v = "";
         switch (i) {
         case OPT_DETAIL:
@@ -262,6 +290,12 @@ static void options(game *g)
                 snprintf(line, sizeof line, "< %dX%d >", g->men.modes[g->men.mode][0], g->men.modes[g->men.mode][1]);
             else
                 snprintf(line, sizeof line, "%dX%d", dgk_app.width, dgk_app.height);
+            v = line;
+            break;
+        case OPT_COLOUR:
+            snprintf(line, sizeof line, colours_offered(g) == (DGK_COLOUR_16 | DGK_COLOUR_32) ? "< %d-BIT >"
+                                                                                             : "%d-BIT",
+                     colour_shown(g));
             v = line;
             break;
         case OPT_VSYNC:
@@ -281,20 +315,22 @@ static void options(game *g)
         default:
             break;
         }
-        dgk_text(&g->font, 110, 160 + i * 30, 1.5f, rgba, option_names[i]);
+        dgk_text(&g->font, 110, 144 + i * 30, 1.5f, rgba, option_names[i]);
         {
             char up[48];
             int k;
             for (k = 0; v[k] && k < (int)sizeof up - 1; k++)  /* the font has capitals */
                 up[k] = (char)(v[k] >= 'a' && v[k] <= 'z' ? v[k] - 32 : v[k]);
             up[k] = 0;
-            dgk_text(&g->font, 530 - dgk_text_width(&g->font, 1.5f, up), 160 + i * 30, 1.5f, rgba, up);
+            dgk_text(&g->font, 530 - dgk_text_width(&g->font, 1.5f, up), 144 + i * 30, 1.5f, rgba, up);
         }
     }
     if (g->men.nmodes && (g->men.modes[g->men.mode][0] != dgk_app.width || g->men.modes[g->men.mode][1] != dgk_app.height))
-        centred(g, 344, 1.0f, 0x9FFFB0FFu, "THE NEW SCREEN SIZE FROM THE NEXT START");
+        centred(g, 384, 1.0f, 0x9FFFB0FFu, "THE NEW SCREEN SIZE FROM THE NEXT START");
+    else if (colours_offered(g) == (DGK_COLOUR_16 | DGK_COLOUR_32) && colour_shown(g) != dgk_app.colour_bits)
+        centred(g, 384, 1.0f, 0x9FFFB0FFu, "THE NEW COLOUR DEPTH FROM THE NEXT START");
     else
-        centred(g, 344, 1.0f, 0x9FFFB0FFu, "LEFT/RIGHT: CHANGE  ESC: BACK");
+        centred(g, 384, 1.0f, 0x9FFFB0FFu, "LEFT/RIGHT: CHANGE  ESC: BACK");
 }
 
 int menu_draw_scene(game *g, float alpha)

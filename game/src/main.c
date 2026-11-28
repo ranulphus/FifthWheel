@@ -1245,10 +1245,11 @@ int main(int argc, char **argv)
         /* The screen size and vsync from the settings, unless the command line says. */
         static char *args[64], mode[16];
         static dgk_cfg early;
-        int n = 0, has_mode = 0, has_vsync = 0;
-        for (i = 0; i < argc && n < 60; i++) {
+        int n = 0, has_mode = 0, has_vsync = 0, has_colour = 0;
+        for (i = 0; i < argc && n < 58; i++) {
             has_mode |= !strcmp(argv[i], "-mode");
             has_vsync |= !strcmp(argv[i], "-novsync");
+            has_colour |= !strcmp(argv[i], "-colour");
             args[n++] = argv[i];
         }
         if (dgk_cfg_load(&early, g.cfg_path) == 0) {
@@ -1260,6 +1261,11 @@ int main(int argc, char **argv)
             }
             if (!dgk_cfg_int(&early, "video.vsync", 1) && !has_vsync)
                 args[n++] = (char *)"-novsync";
+            /* (the colour depth: 32 only as asked; 16, the default, is asked for too once chosen) */
+            if (dgk_cfg_get(&early, "video.colour") && !has_colour) {
+                args[n++] = (char *)"-colour";
+                args[n++] = (char *)(dgk_cfg_int(&early, "video.colour", 16) == 32 ? "32" : "16");
+            }
         }
         args[n] = NULL;
         return dgk_app_run(&desc, &g, n, args);
