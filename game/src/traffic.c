@@ -1,5 +1,6 @@
 /* traffic.c - toy cars on the roads (see traffic.h). */
 #include "traffic.h"
+#include "dgk/app.h"
 #include "lorry.h"
 #include "mesh.h"
 #include "dgk/log.h"
@@ -17,6 +18,41 @@
 #define STOP_R (WG_RING_R + 4.5f + 2.5f)  /* giving way at a ring: its middle this far from the town's */
 #define TURN_ROUND 6.0f         /* seconds held up by the lorry before it turns round */
 #define GIVE_UP 15.0f           /* ... before it goes, to come back elsewhere */
+#define RECYCLE_FAR 800.0f      /* metres from the lorry past which a vehicle comes back near it */
+#define RECYCLE_BEHIND 350.0f   /* ... or this far behind it */
+
+/* Each kind: half length, half width, height; its cruise (m/s) and acceleration; its weight against a car's (a
+ * knock shoves it 1/mass as far, and costs the lorry more); its paints. */
+typedef struct kind_spec {
+    float hl, hw, height, cruise, accel, mass;
+    int npaint;
+    uint32_t paint[8];
+} kind_spec;
+static const kind_spec kinds[TRAFFIC_KINDS] = {
+    { CAR_HL, CAR_HW, 1.72f, CRUISE, ACCEL, 1.0f, 8,
+      { 0xE8402Au, 0x3A6FD8u, 0xFFD23Fu, 0x5DBB3Fu, 0xF28C28u, 0x8A4AB8u, 0xF06292u, 0x2BB3A8u } },
+    { 2.4f, 1.0f, 2.15f, 12.5f, 2.2f, 1.5f, 4, { 0xF4F4F0u, 0xE8402Au, 0x3A6FD8u, 0xFFD23Fu } },          /* van */
+    { 5.5f, 1.25f, 3.05f, 11.0f, 1.3f, 3.5f, 2, { 0xE8402Au, 0x2F7FD0u } },                               /* bus */
+    { 3.8f, 1.2f, 3.4f, 11.0f, 1.4f, 3.0f, 3, { 0x3A6FD8u, 0x5DBB3Fu, 0xF28C28u } },                       /* box lorry */
+    { 1.9f, 1.05f, 2.6f, 7.0f, 1.5f, 1.8f, 2, { 0x2E9E3Au, 0xD8402Eu } },                                  /* tractor */
+};
+#define K(c) (kinds[(c)->kind])
+
+/* Which kind the i'th is: a car mostly, the others among them. */
+static int kind_of(int i)
+{
+    static const int mix[12] = { TK_CAR, TK_CAR, TK_VAN, TK_CAR, TK_BUS, TK_CAR,
+                                 TK_LORRY, TK_CAR, TK_VAN, TK_TRACTOR, TK_CAR, TK_CAR };
+    return mix[i % 12];
+}
+
+void traffic_size(int kind, float *hl, float *hw, float *height)
+{
+    const kind_spec *k = &kinds[DGK_CLAMP(kind, 0, TRAFFIC_KINDS - 1)];
+    *hl = k->hl;
+    *hw = k->hw;
+    *height = k->height;
+}
 
 static float wrap(float a)
 {
@@ -155,7 +191,19 @@ static void build(traffic *t, const world *w, car *c, int at, int e, int skip, c
 
 /* The car anew somewhere on a road the cars use, `away` metres or more from
  * (x, y) and 60 m from every other car; npath 0 if nowhere would do. */
+static void respawn_within(traffic *t, const world *w, car *c, float x, float y, float away, float near,
+                           float fx, float fy);
+
 static void respawn(traffic *t, const world *w, car *c, float x, float y, float away)
+{
+    respawn_within(t, w, c, x, y, away, 0, 0, 0);
+}
+
+/* Somewhere on a usable road at least `away` from (x, y). With `near` (not 0): within near of it, ahead of
+ * (fx, fy) (within 60 degrees of it) and coming back towards (x, y), so the lorry meets it; if no such place
+ * turns up in 60 tries, anywhere `away` or more. */
+static void respawn_within(traffic *t, const world *w, car *c, float x, float y, float away, float near,
+                           float fx, float fy)
 {
     const wg_node *n;
     const wg_edge *e;
@@ -175,6 +223,11 @@ static void respawn(traffic *t, const world *w, car *c, float x, float y, float 
         py = p[q * 2 + 1];
         if ((px - x) * (px - x) + (py - y) * (py - y) < away * away)
             continue;
+        if (near > 0 && tries < 60) {
+            float d = sqrtf((px - x) * (px - x) + (py - y) * (py - y));
+            if (d > near || (px - x) * fx + (py - y) * fy < 0.5f * d)
+                continue;
+        }
         for (j = 0; j < t->ncars && ok; j++) {
             const car *o = &t->cars[j];
             ok = o == c || !o->npath || (o->x - px) * (o->x - px) + (o->y - py) * (o->y - py) > 60.0f * 60.0f;
@@ -184,10 +237,15 @@ static void respawn(traffic *t, const world *w, car *c, float x, float y, float 
         build(t, w, c, dir ? (int)e[i].b : (int)e[i].a, i, k, NULL);
         if (!c->npath)
             continue;
+        if (near > 0 && tries < 60 &&                /* (coming towards the lorry: its lane's first step that way) */
+            (c->path[1][0] - c->path[0][0]) * (x - c->path[0][0]) + (c->path[1][1] - c->path[0][1]) * (y - c->path[0][1]) <= 0) {
+            c->npath = 0;
+            continue;
+        }
         c->x = c->px = c->path[0][0];
         c->y = c->py = c->path[0][1];
         c->heading = c->ph = atan2f(c->path[1][1] - c->path[0][1], c->path[1][0] - c->path[0][0]);
-        c->v = CRUISE * 0.7f;
+        c->v = K(c).cruise * 0.7f;
         c->blocked = c->knocked = c->spin = c->vx = c->vy = 0;
         c->turned = 0;
         return;
@@ -196,7 +254,6 @@ static void respawn(traffic *t, const world *w, car *c, float x, float y, float 
 
 void traffic_init(traffic *t, const world *w, float x, float y, int ncars)
 {
-    static const int colours = 8;
     const wg_node *n;
     const wg_edge *e;
     const float *p;
@@ -208,9 +265,16 @@ void traffic_init(traffic *t, const world *w, float x, float y, int ncars)
         return;
     find_usable(t, g, e);
     t->ncars = DGK_MIN(ncars, TRAFFIC_MAX);
-    for (i = 0; i < t->ncars; i++) {
-        t->cars[i].colour = i % colours;
-        respawn(t, w, &t->cars[i], x, y, 120.0f);
+    {
+        int count[TRAFFIC_KINDS] = { 0 };
+        for (i = 0; i < t->ncars; i++) {
+            t->cars[i].kind = kind_of(i);
+            t->cars[i].colour = (i / 2 + i) % kinds[t->cars[i].kind].npaint;
+            count[t->cars[i].kind]++;
+            respawn(t, w, &t->cars[i], x, y, 120.0f);
+        }
+        dgk_log("FW-CARS %d: %d cars, %d vans, %d buses, %d box lorries, %d tractors", t->ncars, count[TK_CAR],
+                count[TK_VAN], count[TK_BUS], count[TK_LORRY], count[TK_TRACTOR]);
     }
 }
 
@@ -309,8 +373,8 @@ static void knock(traffic *t, car *c, rig *r)
     int k;
     cb.cx = c->x;
     cb.cy = c->y;
-    cb.hl = CAR_HL;
-    cb.hw = CAR_HW;
+    cb.hl = K(c).hl;
+    cb.hw = K(c).hw;
     cb.angle = c->heading;
     rig_boxes(r, &tb[0], &tb[1]);
     for (k = 0; k < (r->has_trailer ? 2 : 1); k++) {
@@ -332,13 +396,15 @@ static void knock(traffic *t, car *c, rig *r)
         cvy = c->knocked > 0 ? c->vy : c->v * sinf(c->heading);
         closing = (rvx - cvx) * nx + (rvy - cvy) * ny;
         if (rvx * nx + rvy * ny > 0.3f && closing > 0.3f) {
+            /* (a heavier kind is shoved less and spun less, and costs the lorry more) */
             float side = (c->x - tb[k].cx) * -sinf(hd) + (c->y - tb[k].cy) * cosf(hd) > 0 ? 1.0f : -1.0f;
-            c->vx = cvx + nx * closing * 1.3f - sinf(hd) * side * closing * 0.6f;
-            c->vy = cvy + ny * closing * 1.3f + cosf(hd) * side * closing * 0.6f;
+            float m = K(c).mass, hard = sqrtf(m);
+            c->vx = cvx + (nx * closing * 1.3f - sinf(hd) * side * closing * 0.6f) / m;
+            c->vy = cvy + (ny * closing * 1.3f + cosf(hd) * side * closing * 0.6f) / m;
             if (c->knocked <= 0) {
-                c->spin = side * DGK_MIN(5.0f, closing * 0.8f);
-                r->damage = DGK_MIN(100.0f, r->damage + 0.5f * closing);
-                r->v *= DGK_MAX(0.75f, 1.0f - 0.04f * closing);
+                c->spin = side * DGK_MIN(5.0f, closing * 0.8f) / m;
+                r->damage = DGK_MIN(100.0f, r->damage + 0.5f * closing * hard);
+                r->v *= DGK_MAX(0.6f, 1.0f - 0.04f * closing * hard);
                 r->hits++;
                 t->knocks++;
                 dgk_log("FW-EVENT knock car=%d closing=%.1f at %.1f,%.1f (the car %.1f,%.1f heading %.0f)",
@@ -411,18 +477,21 @@ static void turn_round(car *c)
     c->blocked = 0;
 }
 
-void traffic_log(const traffic *t)
+void traffic_log(const traffic *t, const rig *r)
 {
-    int i, moving = 0, active = 0;
+    int i, moving = 0, active = 0, near = 0;
     float sum = 0;
     for (i = 0; i < t->ncars; i++)
         if (t->cars[i].npath) {
+            const car *c = &t->cars[i];
             active++;
-            sum += t->cars[i].v;
-            moving += t->cars[i].v > 0.5f;
+            sum += c->v;
+            moving += c->v > 0.5f;
+            near += (c->x - r->x) * (c->x - r->x) + (c->y - r->y) * (c->y - r->y) < 150.0f * 150.0f;
         }
-    dgk_log("FW-CARS active=%d moving=%d mean_v=%.1f knocks=%d turned=%d respawned=%d waits=%d", active, moving,
-            active ? sum / active : 0.0f, t->knocks, t->turned, t->respawned, t->waits);
+    dgk_log("FW-CARS active=%d moving=%d mean_v=%.1f knocks=%d turned=%d respawned=%d waits=%d recycled=%d near=%d",
+            active, moving, active ? sum / active : 0.0f, t->knocks, t->turned, t->respawned, t->waits, t->recycled,
+            near);
 }
 
 void traffic_tick(traffic *t, const world *w, rig *r, float dt)
@@ -436,6 +505,20 @@ void traffic_tick(traffic *t, const world *w, rig *r, float dt)
     if (!t->ncars)
         return;
     world_graph(w, &nd, &ed, &p);
+    /* Traffic round the lorry: a vehicle more than RECYCLE_FAR from it, or RECYCLE_BEHIND behind it (each in its
+     * turn, one a second), comes back 300 to 600 m ahead of it, out of sight (at HIGH in its fog), on a road
+     * there and coming its way. Spread over the whole network, the owner never met one (2026-12-03). */
+    {
+        car *c = &t->cars[(t->recycle_turn++ / DGK_TICK_HZ) % t->ncars];
+        float fx = cosf(r->heading), fy = sinf(r->heading), dx = c->x - r->x, dy = c->y - r->y;
+        float d2 = dx * dx + dy * dy;
+        /* far, or well behind the lorry (passed: it won't be met again) */
+        if (t->recycle_turn % DGK_TICK_HZ == 0 && c->npath && c->knocked <= 0 &&
+            (d2 > RECYCLE_FAR * RECYCLE_FAR || (d2 > RECYCLE_BEHIND * RECYCLE_BEHIND && dx * fx + dy * fy < 0))) {
+            respawn_within(t, w, c, r->x, r->y, 300.0f, 600.0f, fx, fy);
+            t->recycled++;
+        }
+    }
     nl = lorry_points(r, lorry);
     /* Who is in whose lane ahead: the cars, then the lorry's points. */
     for (i = 0; i < t->ncars; i++) {
@@ -459,14 +542,16 @@ void traffic_tick(traffic *t, const world *w, rig *r, float dt)
         }
         if (n) {
             gap[i] = lane_gap((const float (*)[2])c->path, c->npath, c->next, 0, c->x, c->y,
-                              (const float (*)[2])pts, n, LANE_CARS, look, &which) - 2 * CAR_HL;
+                              (const float (*)[2])pts, n, LANE_CARS, look, &which);
             blocker[i] = which >= 0 ? idx[which] : -1;
+            if (which >= 0)                          /* bumper to bumper: both halves off the middles' gap */
+                gap[i] -= K(c).hl + K(&t->cars[idx[which]]).hl;
             if (which < 0)
                 gap[i] = 1e9f;
         }
         {
             float g = lane_gap((const float (*)[2])c->path, c->npath, c->next, 0, c->x, c->y,
-                               (const float (*)[2])lorry, nl, LANE_LORRY, look, &which) - CAR_HL;
+                               (const float (*)[2])lorry, nl, LANE_LORRY, look, &which) - K(c).hl;
             if (which >= 0 && g < gap[i]) {
                 gap[i] = g;
                 blocker[i] = TRAFFIC_MAX;          /* the lorry */
@@ -481,7 +566,7 @@ void traffic_tick(traffic *t, const world *w, rig *r, float dt)
         }
     for (i = 0; i < t->ncars; i++) {
         car *c = &t->cars[i];
-        float want = CRUISE, look, tx, ty, alpha, kappa, d, left = 0, dx, dy;
+        float want = K(c).cruise, look, tx, ty, alpha, kappa, d, left = 0, dx, dy;
         int by_lorry = blocker[i] == TRAFFIC_MAX, k, target;
         if (!c->npath) {
             if (dgk_rng_below(&t->rng, 60) == 0)
@@ -528,9 +613,9 @@ void traffic_tick(traffic *t, const world *w, rig *r, float dt)
             float turn = fabsf(wrap(h1 - h0));
             on_ring = c->ring_in >= 0 && c->next > c->ring_in && c->next <= c->ring_out + 1;
             if (turn > 1.0f)
-                want = 5.5f;
+                want = DGK_MIN(want, 5.5f);
             else if (turn > 0.5f)
-                want = 8.0f;
+                want = DGK_MIN(want, 8.0f);
             if (on_ring)
                 want = DGK_MIN(want, RING_SPEED);
         }
@@ -542,9 +627,9 @@ void traffic_tick(traffic *t, const world *w, rig *r, float dt)
         if (c->ring_in >= 0 && c->next > c->ring_in && c->next <= c->ring_out && (r->v > 0.5f || c->blocked < 2.5f)) {
             int which;
             float g = lane_gap((const float (*)[2])c->path, c->npath, c->next, 0, c->x, c->y,
-                               (const float (*)[2])lorry, nl, 7.0f, 14.0f + CAR_HL, &which);
+                               (const float (*)[2])lorry, nl, 7.0f, 14.0f + K(c).hl, &which);
             if (which >= 0) {
-                want = DGK_MIN(want, sqrtf(2.0f * BRAKE * DGK_MAX(0.0f, g - CAR_HL - 2.0f)));
+                want = DGK_MIN(want, sqrtf(2.0f * BRAKE * DGK_MAX(0.0f, g - K(c).hl - 2.0f)));
                 by_lorry = 1;
             }
         }
@@ -607,7 +692,7 @@ void traffic_tick(traffic *t, const world *w, rig *r, float dt)
             want = DGK_MIN(want, 3.0f);
         }
         if (c->v < want)
-            c->v = DGK_MIN(want, c->v + ACCEL * dt);
+            c->v = DGK_MIN(want, c->v + K(c).accel * dt);
         else
             c->v = DGK_MAX(want, c->v - 2.0f * BRAKE * dt);
         c->heading = wrap(c->heading + c->v * kappa * dt);
@@ -636,27 +721,78 @@ uint32_t traffic_hash(const traffic *t, uint32_t h)
 
 /* ---- how they look --------------------------------------------------------------------- */
 
-#define COLOURS 8
-#define CV 700
-#define CT 1000
-static const uint32_t paint[COLOURS] = { 0xE8402Au, 0x3A6FD8u, 0xFFD23Fu, 0x5DBB3Fu,
-                                         0xF28C28u, 0x8A4AB8u, 0xF06292u, 0x2BB3A8u };
-static float vp[COLOURS][CV * 3], vn[COLOURS][CV * 3];
-static uint8_t vc[COLOURS][CV * 4];
-static uint32_t vb[COLOURS][CV];
-static uint16_t vi[COLOURS][CT * 3];
-static builder bld[COLOURS];
-static dgk_mesh meshes[COLOURS];
+#define MESHES 19                      /* every kind's paints: 8 + 4 + 2 + 3 + 2 */
+#define CV 900
+#define CT 1300
+static float vp[MESHES][CV * 3], vn[MESHES][CV * 3];
+static uint8_t vc[MESHES][CV * 4];
+static uint32_t vb[MESHES][CV];
+static uint16_t vi[MESHES][CT * 3];
+static builder bld[MESHES];
+static dgk_mesh meshes[MESHES];
 static int built_quality = -1;
+#define GLASS 0x9FD4F0u
+#define TYRE 0x2A2A30u
+#define HUB 0xE4E8F0u
+#define DARK 0x26262Cu
 
-/* A lamp: a flat quad on the car's front (+x) or back face at x. */
-static void lamp(builder *b, float x, float z0, float z1, uint32_t rgb)
+/* The first of a kind's meshes. */
+static int mesh_base(int kind)
 {
-    float p[4][3] = { { x, 0.68f, z0 }, { x, 0.68f, z1 }, { x, 0.88f, z1 }, { x, 0.88f, z0 } };
+    int k, n = 0;
+    for (k = 0; k < kind; k++)
+        n += kinds[k].npaint;
+    return n;
+}
+
+/* A lamp: a flat quad on the front (+x) or back face at x, from y0 to y1 up. */
+static void lamp_at(builder *b, float x, float y0, float y1, float z0, float z1, uint32_t rgb)
+{
+    float p[4][3] = { { x, y0, z0 }, { x, y0, z1 }, { x, y1, z1 }, { x, y1, z0 } };
     if (x > 0)
         mb_quad_lit(b, p[0], p[3], p[2], p[1], rgb, 1.0f);
     else
         mb_quad_lit(b, p[0], p[1], p[2], p[3], rgb, 1.0f);
+}
+
+static void lamp(builder *b, float x, float z0, float z1, uint32_t rgb)
+{
+    lamp_at(b, x, 0.68f, 0.88f, z0, z1, rgb);
+}
+
+/* Two wheels on an axle at x, radius r, z out to either side (at LOW a block an axle). */
+static void axle(builder *b, float x, float r, float z, float half, int q)
+{
+    float c[3];
+    int s;
+    if (!q) {
+        mb_box(b, x - r * 0.8f, 0.0f, -z - half, x + r * 0.8f, r * 1.6f, z + half, DARK);
+        return;
+    }
+    for (s = -1; s <= 1; s += 2) {
+        c[0] = x;
+        c[1] = r;
+        c[2] = s * z;
+        mb_cylinder(b, 2, c, r, half, q > 1 ? 10 : 6, TYRE, HUB, s > 0 ? 1 : 2);
+    }
+}
+
+/* Head and tail lamps at either end, `hl` out, at y0..y1 (MEDIUM's flat, HIGH's a little proud). */
+static void lamps(builder *b, float hl, float hw, float y0, float y1, int q)
+{
+    int s;
+    for (s = -1; s <= 1; s += 2) {
+        uint32_t lit = s > 0 ? 0xFFF4C0u : 0xE8402Au;
+        if (q > 1) {
+            mb_box(b, s > 0 ? hl - 0.03f : -hl - 0.03f, y0, -hw + 0.12f, s > 0 ? hl + 0.03f : -hl + 0.03f, y1,
+                   -hw + 0.44f, lit);
+            mb_box(b, s > 0 ? hl - 0.03f : -hl - 0.03f, y0, hw - 0.44f, s > 0 ? hl + 0.03f : -hl + 0.03f, y1,
+                   hw - 0.12f, lit);
+        } else {
+            lamp_at(b, s * (hl + 0.01f), y0, y1, -hw + 0.12f, -hw + 0.44f, lit);
+            lamp_at(b, s * (hl + 0.01f), y0, y1, hw - 0.44f, hw - 0.12f, lit);
+        }
+    }
 }
 
 /* A toy car facing +x, its middle at the origin, on the ground (GL: y up,
@@ -698,22 +834,127 @@ static void car_mesh(builder *b, uint32_t col, int q)
     }
 }
 
+/* A van: a tall box with a short bonnet, a windscreen and side windows up front. */
+static void van_mesh(builder *b, uint32_t col, int q)
+{
+    const float hl = 2.4f, hw = 1.0f;
+    int k = q > 1 ? 2 : 1;
+    if (!q) {
+        mb_box(b, -hl, 0.35f, -hw, 1.7f, 2.15f, hw, col);
+        mb_box(b, 1.7f, 0.35f, -hw, hl, 1.15f, hw, col);
+        mb_box(b, 1.2f, 1.15f, -0.92f, 1.72f, 1.95f, 0.92f, GLASS);
+        axle(b, -1.55f, 0.38f, 0.82f, 0.15f, 0);
+        axle(b, 1.6f, 0.38f, 0.82f, 0.15f, 0);
+        return;
+    }
+    mb_rbox(b, -hl, 0.35f, -hw, 1.55f, 2.15f, hw, 0.18f, k, col);       /* the body */
+    mb_rbox(b, 1.4f, 0.35f, -hw, hl, 1.2f, hw, 0.25f, k, col);           /* the bonnet */
+    mb_rbox(b, 1.42f, 1.18f, -0.94f, 1.92f, 1.98f, 0.94f, 0.08f, 0, GLASS);   /* windscreen and side windows */
+    lamps(b, hl, hw, 0.62f, 0.86f, q);
+    axle(b, -1.55f, 0.38f, 0.84f, 0.15f, q);
+    axle(b, 1.6f, 0.38f, 0.84f, 0.15f, q);
+}
+
+/* A bus: a long box, a band of windows, a white roof, the windscreen across its front. */
+static void bus_mesh(builder *b, uint32_t col, int q)
+{
+    const float hl = 5.5f, hw = 1.25f;
+    int k = q > 1 ? 2 : 1, s;
+    if (!q) {
+        mb_box(b, -hl, 0.4f, -hw, hl, 3.05f, hw, col);
+        mb_box(b, -hl + 0.3f, 1.6f, -hw - 0.02f, hl - 0.2f, 2.5f, hw + 0.02f, GLASS);
+        axle(b, -3.4f, 0.5f, 1.05f, 0.18f, 0);
+        axle(b, 3.7f, 0.5f, 1.05f, 0.18f, 0);
+        return;
+    }
+    mb_rbox(b, -hl, 0.4f, -hw, hl, 2.85f, hw, 0.25f, k, col);
+    mb_rbox(b, -hl + 0.1f, 2.8f, -hw + 0.08f, hl - 0.1f, 3.05f, hw - 0.08f, 0.1f, 0, 0xF4F4F0u);   /* the roof */
+    mb_box(b, -hl + 0.35f, 1.55f, -hw - 0.02f, hl - 0.25f, 2.5f, hw + 0.02f, GLASS);               /* windows */
+    mb_box(b, hl - 0.05f, 1.15f, -hw + 0.15f, hl + 0.02f, 2.55f, hw - 0.15f, GLASS);              /* windscreen */
+    if (q > 1)
+        for (s = 0; s < 3; s++)                      /* the window band's posts */
+            mb_box(b, -2.6f + s * 2.8f, 1.55f, -hw - 0.04f, -2.45f + s * 2.8f, 2.5f, hw + 0.04f, col);
+    mb_box(b, 2.6f, 0.55f, -hw - 0.03f, 3.7f, 2.45f, -hw + 0.02f, DARK);                           /* the door */
+    lamps(b, hl, hw, 0.6f, 0.9f, q);
+    axle(b, -3.4f, 0.5f, 1.05f, 0.2f, q);
+    axle(b, 3.7f, 0.5f, 1.05f, 0.2f, q);
+}
+
+/* A box lorry: a cab in its colour, a white box behind, a dark chassis. */
+static void lorry_mesh(builder *b, uint32_t col, int q)
+{
+    const float hl = 3.8f, hw = 1.2f;
+    int k = q > 1 ? 2 : 1;
+    if (!q) {
+        mb_box(b, 2.0f, 0.5f, -hw, hl, 2.6f, hw, col);
+        mb_box(b, -hl, 0.9f, -hw, 1.85f, 3.4f, hw, 0xF4F4F0u);
+        mb_box(b, -hl, 0.45f, -0.9f, hl, 0.9f, 0.9f, DARK);
+        axle(b, -2.4f, 0.5f, 1.0f, 0.2f, 0);
+        axle(b, 2.7f, 0.5f, 1.0f, 0.2f, 0);
+        return;
+    }
+    mb_rbox(b, 2.0f, 0.55f, -hw, hl, 2.6f, hw, 0.25f, k, col);           /* the cab */
+    mb_box(b, hl - 0.05f, 1.55f, -hw + 0.12f, hl + 0.02f, 2.4f, hw - 0.12f, GLASS);   /* windscreen */
+    mb_box(b, 2.6f, 1.6f, -hw - 0.02f, 3.4f, 2.35f, hw + 0.02f, GLASS);               /* side windows */
+    mb_rbox(b, -hl, 0.9f, -hw, 1.85f, 3.4f, hw, 0.12f, k, 0xF4F4F0u);    /* the box */
+    mb_box(b, -hl + 0.2f, 2.6f, -hw - 0.02f, 1.6f, 2.85f, hw + 0.02f, col);           /* a stripe in its colour */
+    mb_box(b, -hl, 0.45f, -0.9f, hl - 0.2f, 0.9f, 0.9f, DARK);           /* the chassis */
+    lamps(b, hl, hw, 0.6f, 0.85f, q);
+    axle(b, -2.4f, 0.5f, 1.0f, 0.22f, q);
+    axle(b, 2.7f, 0.5f, 1.0f, 0.22f, q);
+}
+
+/* A farm tractor: a bonnet, a glass cab, big wheels behind and small in front, an exhaust stack. */
+static void tractor_mesh(builder *b, uint32_t col, int q)
+{
+    const float hw = 1.05f;
+    int k = q > 1 ? 2 : 1;
+    float c[3];
+    if (!q) {
+        mb_box(b, 0.1f, 0.6f, -0.55f, 1.9f, 1.4f, 0.55f, col);
+        mb_box(b, -1.1f, 0.9f, -0.75f, 0.2f, 2.5f, 0.75f, GLASS);
+        mb_box(b, -1.2f, 2.5f, -0.8f, 0.3f, 2.6f, 0.8f, col);
+        axle(b, -0.85f, 0.75f, 0.85f, 0.2f, 0);
+        axle(b, 1.35f, 0.42f, 0.75f, 0.15f, 0);
+        return;
+    }
+    mb_rbox(b, 0.1f, 0.6f, -0.55f, 1.9f, 1.45f, 0.55f, 0.15f, k, col);   /* the bonnet */
+    mb_rbox(b, -1.1f, 0.85f, -0.78f, 0.25f, 1.25f, 0.78f, 0.08f, 0, col);  /* the cab's floor */
+    mb_rbox(b, -1.05f, 1.25f, -0.74f, 0.2f, 2.45f, 0.74f, 0.06f, 0, GLASS);   /* the cab */
+    mb_rbox(b, -1.2f, 2.45f, -0.82f, 0.32f, 2.6f, 0.82f, 0.05f, 0, col);     /* its roof */
+    mb_box(b, -1.25f, 1.45f, -hw, -0.45f, 1.55f, hw, col);               /* the mudguards */
+    c[0] = 0.9f;
+    c[1] = 1.95f;
+    c[2] = 0.35f;
+    mb_cylinder(b, 1, c, 0.06f, 0.5f, 5, DARK, DARK, 1);                 /* the exhaust */
+    lamp_at(b, 1.91f, 1.0f, 1.2f, -0.45f, -0.2f, 0xFFF4C0u);
+    lamp_at(b, 1.91f, 1.0f, 1.2f, 0.2f, 0.45f, 0xFFF4C0u);
+    axle(b, -0.85f, 0.75f, 0.83f, 0.22f, q);
+    axle(b, 1.35f, 0.42f, 0.72f, 0.14f, q);
+}
+
 void traffic_build(int quality)
 {
-    int i, q = DGK_CLAMP(quality, 0, 2);
+    static void (*const make[TRAFFIC_KINDS])(builder *, uint32_t, int) = { car_mesh, van_mesh, bus_mesh, lorry_mesh,
+                                                                     tractor_mesh };
+    int kind, i, q = DGK_CLAMP(quality, 0, 2);
     if (q == built_quality)
         return;
     built_quality = q;
-    for (i = 0; i < COLOURS; i++) {
-        builder *b = &bld[i];
-        mb_init(b, vp[i], vc[i], vi[i], CV, CT);
-        mb_normals(b, vn[i], vb[i]);
-        car_mesh(b, paint[i], q);
-        if (b->overflow)
-            dgk_log("FW-ERROR traffic: a car's mesh is past %d vertices or %d triangles", CV, CT);
-        mb_mesh(&meshes[i], b);
-    }
-    dgk_log("FW-CARS a car's mesh at models %d: %d triangles", q, bld[0].ntris);
+    for (kind = 0; kind < TRAFFIC_KINDS; kind++)
+        for (i = 0; i < kinds[kind].npaint; i++) {
+            int m = mesh_base(kind) + i;
+            builder *b = &bld[m];
+            mb_init(b, vp[m], vc[m], vi[m], CV, CT);
+            mb_normals(b, vn[m], vb[m]);
+            make[kind](b, kinds[kind].paint[i], q);
+            if (b->overflow)
+                dgk_log("FW-ERROR traffic: kind %d's mesh is past %d vertices or %d triangles", kind, CV, CT);
+            mb_mesh(&meshes[m], b);
+        }
+    dgk_log("FW-CARS the meshes at models %d: triangles car %d, van %d, bus %d, box lorry %d, tractor %d", q,
+            bld[mesh_base(TK_CAR)].ntris, bld[mesh_base(TK_VAN)].ntris, bld[mesh_base(TK_BUS)].ntris,
+            bld[mesh_base(TK_LORRY)].ntris, bld[mesh_base(TK_TRACTOR)].ntris);
 }
 
 static int pose(const car *c, float alpha, float cx, float cy, float reach, float *x, float *y, float *h)
@@ -732,7 +973,8 @@ void traffic_shadows(const traffic *t, const world *w, float alpha, float cx, fl
     for (i = 0; i < t->ncars; i++) {
         float x, y, h;
         if (pose(&t->cars[i], alpha, cx, cy, reach, &x, &y, &h))
-            lorry_shadow_footprint(w, x, y, h, -CAR_HL - 0.1f, CAR_HL + 0.1f, CAR_HW + 0.05f);
+            lorry_shadow_footprint(w, x, y, h, -K(&t->cars[i]).hl - 0.1f, K(&t->cars[i]).hl + 0.1f,
+                                   K(&t->cars[i]).hw + 0.05f);
     }
 }
 
@@ -746,14 +988,18 @@ void traffic_draw(const traffic *t, const world *w, float alpha, float cx, float
         float x, y, h, g, gf, gb;
         if (!pose(c, alpha, cx, cy, reach, &x, &y, &h))
             continue;
-        g = world_height(w, x, y);
-        gf = world_height(w, x + 1.3f * cosf(h), y + 1.3f * sinf(h));
-        gb = world_height(w, x - 1.3f * cosf(h), y - 1.3f * sinf(h));
-        glPushMatrix();
-        glTranslatef(x, g, -y);
-        glRotatef(h * 57.29578f, 0, 1, 0);
-        glRotatef(atan2f(gf - gb, 2.6f) * 57.29578f, 0, 0, 1);
-        mb_draw(&meshes[c->colour], &bld[c->colour], h);
+        {
+            float a = K(c).hl * 0.65f;               /* (its wheels' spread: pitched to the ground under them) */
+            int m = mesh_base(c->kind) + c->colour;
+            g = world_height(w, x, y);
+            gf = world_height(w, x + a * cosf(h), y + a * sinf(h));
+            gb = world_height(w, x - a * cosf(h), y - a * sinf(h));
+            glPushMatrix();
+            glTranslatef(x, g, -y);
+            glRotatef(h * 57.29578f, 0, 1, 0);
+            glRotatef(atan2f(gf - gb, 2 * a) * 57.29578f, 0, 0, 1);
+            mb_draw(&meshes[m], &bld[m], h);
+        }
         glPopMatrix();
     }
 }

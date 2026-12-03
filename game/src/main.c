@@ -935,7 +935,7 @@ static void drive_tick(game *g)
         dgk_log("FW-TRACE t=%lu x=%.2f y=%.2f h=%.3f th=%.3f v=%.2f ax=%.2f ay=%.2f hits=%d",
                 (unsigned long)dgk_app.ticks + 1, g->r.x, g->r.y, g->r.heading, g->r.trailer_heading, g->r.v, ax, ay,
                 g->r.hits);
-        traffic_log(&g->traffic);
+        traffic_log(&g->traffic, &g->r);
     }
     /* In a test, a line every 10 s of the game's time: a long run in 86Box (a haul drawn at a few frames a
      * second) is otherwise silent long enough for the harness to call it a hang. */

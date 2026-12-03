@@ -415,10 +415,26 @@ buys cosmetics first still gets there.
 
 ## Traffic (game/src/traffic.c)
 
-A dozen toy cars (owner, 2026-11-20: "a few, about 12"; `-cars N` for
-tests, up to 40), the same at every detail: they are the simulation, in
-FW-HASH, and only their look follows the detail (LOW 50 triangles a car,
-boxes; MEDIUM 190; HIGH 466, for the Radeon). Everything keeps left
+Two dozen toy vehicles (owner, 2026-11-20: "a few, about 12"; twice
+that and four new kinds, 2026-12-03, when the owner had never met one;
+`-cars N` for tests, up to 40), the same at every detail: they are the
+simulation, in FW-HASH, and only their look follows the detail. The kinds,
+a mix by their place in the list (`kind_of`), 14 cars, 4 vans, 2 buses, 2
+box lorries and 2 farm tractors in 24:
+
+| kind | length, width, height (m) | cruise (m/s) | weight (a car's) | triangles LOW / MEDIUM / HIGH |
+|---|---|---|---|---|
+| car | 4.0, 1.8, 1.72 | 13 | 1 | 50 / 190 / 466 |
+| van | 4.8, 2.0, 2.15 | 12.5 | 1.5 | 50 / 170 / 378 |
+| bus | 11.0, 2.5, 3.05 | 11 | 3.5 | 40 / 156 / 330 |
+| box lorry | 7.6, 2.4, 3.4 | 11 | 3 | 50 / 200 / 408 |
+| farm tractor | 3.8, 2.1, 2.6 | 7 | 1.8 | 50 / 165 / 277 |
+
+Each kind has its own pace off the line (a bus's 1.3 m/s^2, a car's
+2.5), its bends taken no faster than its cruise, and its gaps in a queue
+from its own ends. Weight tells in a knock: the push and spin go as one
+over it and the lorry's damage as its square root, so a bus is hardly
+moved and costs the lorry nearly twice a car's. Everything keeps left
 (`WG_LANE`, 2.25 m left of the road's middle: wgen.h's `wg_offset`): the
 cars, the tour (offset as the world loads; the rig starts in its lane)
 and every job's route, so the autopilots too; round a roundabout,
@@ -441,6 +457,16 @@ roundabout, a car turns round, back to the town it came from in the
 other lane (once till it reaches a town; one spawned mid-road cannot);
 after 15 s anywhere it goes, and comes back on a road 250 m or more from
 the lorry.
+
+Spread over the whole network, the traffic was hardly ever in sight, so it
+is kept round the lorry: each vehicle in turn (one a second) that is more
+than 800 m from it, or more than 350 m behind it (passed, never to be met
+again), comes back 300 to 600 m ahead of it (within 60 degrees of its
+heading), out of sight, on a road there and in the lane coming its way, so
+the lorry meets it; failing such a place in 60 tries, anywhere 300 m or
+more away. Not one that has been knocked and is still sliding. On a job
+at LOW over three minutes, 8 of 36 samples had traffic within 150 m (up to
+6 vehicles).
 
 The lorry knocks a car it drives into (owner: "bump and damage"): the car
 is pushed out of it, sent off ahead and to its side at 1.3 and 0.6 times

@@ -1,4 +1,5 @@
-/* traffic.h - toy cars on the roads: a dozen, keeping left (WG_LANE) and
+/* traffic.h - toy traffic on the roads: two dozen (cars, vans, buses, box lorries, farm tractors, the owner's
+ * choice, 2026-12-03), keeping left (WG_LANE) and
  * going round the roundabouts clockwise, from town to town through the
  * junctions, never down a road that ends at a depot.
  *
@@ -17,11 +18,15 @@
 
 #include "vehicle.h"
 
-#define TRAFFIC_CARS 12                 /* how many, as a rule (-cars N: up to TRAFFIC_MAX) */
+#define TRAFFIC_CARS 24                 /* how many, as a rule (-cars N: up to TRAFFIC_MAX) */
 #define TRAFFIC_MAX 40
 #define CAR_PATH_MAX 800
-#define CAR_HL 2.0f                     /* half its length, half its width */
+#define CAR_HL 2.0f                     /* a car's half length, half width (the other kinds: traffic_size) */
 #define CAR_HW 0.9f
+
+/* The kinds, a mix by their place in the list (traffic.c's kind_of): 14 cars, 4 vans, 2 buses, 2 box lorries
+ * and 2 farm tractors in 24. Each has its size, its pace and its weight (a bus is hardly knocked aside). */
+enum { TK_CAR, TK_VAN, TK_BUS, TK_LORRY, TK_TRACTOR, TRAFFIC_KINDS };
 
 typedef struct car {
     float x, y, heading, v;             /* its middle; along its heading, m/s */
@@ -34,7 +39,8 @@ typedef struct car {
     int start_town, turned;             /* where it began; turned round since */
     float blocked;                      /* seconds held up by the lorry */
     float knocked, vx, vy, spin;        /* knocked aside: seconds left, its slide, its spin */
-    int colour;
+    int colour;                         /* of its kind's paints */
+    int kind;                           /* TK_* */
 } car;
 
 typedef struct traffic {
@@ -44,6 +50,8 @@ typedef struct traffic {
     uint8_t usable[64];                 /* the roads the cars take: those not to a dead end */
     int knocks;                         /* the lorry's knocks into cars */
     int turned, respawned, waits;       /* cars turned round, gone to come back; car-ticks giving way at a ring */
+    uint32_t recycle_turn;              /* ticks, for the one-a-second check of who is far from the lorry */
+    int recycled;                       /* vehicles brought back near the lorry */
 } traffic;
 
 /* n cars (at most TRAFFIC_MAX), at least 120 m from (x, y) (where the rig
@@ -56,7 +64,7 @@ void traffic_tick(traffic *t, const world *w, rig *r, float dt);
 float traffic_gap(const traffic *t, const float *path, int npath, int from, int closed, float x, float y, float max);
 uint32_t traffic_hash(const traffic *t, uint32_t h);
 /* An FW-CARS line: how many move, their mean speed, the counts above. */
-void traffic_log(const traffic *t);
+void traffic_log(const traffic *t, const rig *r);   /* with how many are within 150 m of the lorry */
 
 /* The cars' meshes, `quality` round (detail.h's models); again when the
  * detail changes. */
@@ -65,5 +73,7 @@ void traffic_build(int quality);
  * those within `reach` of (cx, cy), between the last tick and this. */
 void traffic_shadows(const traffic *t, const world *w, float alpha, float cx, float cy, float reach);
 void traffic_draw(const traffic *t, const world *w, float alpha, float cx, float cy, float reach);
+/* A kind's half length, half width and height in metres. */
+void traffic_size(int kind, float *hl, float *hw, float *height);
 
 #endif

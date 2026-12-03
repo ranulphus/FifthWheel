@@ -210,6 +210,13 @@ FW1 and the job none came into view (the means moved by under 10). The
 simulation's cost: about 6.5 us a tick on the host for 12 cars (24 for
 40), against 16 for the rest of it.
 
+Two dozen vehicles of five kinds, kept round the lorry (2026-12-03): at
+LOW (the G200's budget) a van, a box lorry or a tractor costs a car's 50
+triangles and a bus 40. Over three minutes of a job at LOW (`-autojob
+-detail low -frames 10801`, headless) the frame's mean went from 1121 to
+1148 triangles (+2.4%) and its worst from 1749 to 1989, as the traffic now
+comes into view; the draws the same (41 mean, 64 worst).
+
 FW1 no longer compares with the rows above: its tour starts at another
 town (town 0), runs the other way round and goes round the roundabouts;
 MEDIUM's worst frame is a stretch west of town 0 that the old FW1 never
