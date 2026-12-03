@@ -328,12 +328,44 @@ static int smooth_vertex(cmesh *c, const float *p, const float *n, uint32_t rgb,
 
 /* A round blob: an icosahedron's 20 faces, smooth-shaded, centre (x, y)
  * on the ground plane at height z, radii rx (across) and rz (up). */
+/* What the world draws as road (every ribbon's segments and half width) and as foliage (each crown's middle and
+ * radius), noted as they are made; road_overlaps() then counts the crowns over a road's surface and the trunks
+ * on it, whatever made them (the owner saw trees in the road, 2026-12-03). */
+static float (*noted_road)[5];                       /* ax, ay, bx, by, half */
+static float (*noted_crown)[3];                      /* x, y, r */
+static int nnoted_road, cap_noted_road, nnoted_crown, cap_noted_crown;
+
+static void note_road(float ax, float ay, float bx, float by, float half)
+{
+    if (nnoted_road == cap_noted_road) {
+        cap_noted_road = cap_noted_road ? cap_noted_road * 2 : 4096;
+        noted_road = (float (*)[5])realloc(noted_road, sizeof *noted_road * (size_t)cap_noted_road);
+    }
+    noted_road[nnoted_road][0] = ax;
+    noted_road[nnoted_road][1] = ay;
+    noted_road[nnoted_road][2] = bx;
+    noted_road[nnoted_road][3] = by;
+    noted_road[nnoted_road++][4] = half;
+}
+
+static void note_crown(float x, float y, float r)
+{
+    if (nnoted_crown == cap_noted_crown) {
+        cap_noted_crown = cap_noted_crown ? cap_noted_crown * 2 : 8192;
+        noted_crown = (float (*)[3])realloc(noted_crown, sizeof *noted_crown * (size_t)cap_noted_crown);
+    }
+    noted_crown[nnoted_crown][0] = x;
+    noted_crown[nnoted_crown][1] = y;
+    noted_crown[nnoted_crown++][2] = r;
+}
+
 static void blob(float x, float y, float z, float rx, float rz, uint32_t rgb)
 {
     static const float ico[12][3] = {
         { -0.526f, 0.851f, 0 }, { 0.526f, 0.851f, 0 }, { -0.526f, -0.851f, 0 }, { 0.526f, -0.851f, 0 },
         { 0, -0.526f, 0.851f }, { 0, 0.526f, 0.851f }, { 0, -0.526f, -0.851f }, { 0, 0.526f, -0.851f },
         { 0.851f, 0, -0.526f }, { 0.851f, 0, 0.526f }, { -0.851f, 0, -0.526f }, { -0.851f, 0, 0.526f } };
+    note_crown(x, y, rx);
     static const int face[20][3] = {
         { 0, 11, 5 }, { 0, 5, 1 }, { 0, 1, 7 }, { 0, 7, 10 }, { 0, 10, 11 }, { 1, 5, 9 }, { 5, 11, 4 },
         { 11, 10, 2 }, { 10, 7, 6 }, { 7, 1, 8 }, { 3, 9, 4 }, { 3, 4, 2 }, { 3, 2, 6 }, { 3, 6, 8 },
@@ -368,6 +400,7 @@ static void blob(float x, float y, float z, float rx, float rz, uint32_t rgb)
 static void cone(float x, float y, float z0, float z1, float r, int n, uint32_t rgb)
 {
     cmesh *c = chunk_for(x, y);
+    note_crown(x, y, r);
     float slope = r / (z1 - z0), l = sqrtf(1 + slope * slope);
     int ring[12], i, tip;
     float p[3], nm[3] = { 0, 1, 0 };
@@ -1016,6 +1049,8 @@ static void road_ribbon(const float (*p)[3], int n, float half, const paint *pt,
 {
     int i;
     float along = 0, total = 0;
+    for (i = 0; i + 1 < n; i++)
+        note_road(p[i][0], p[i][1], p[i + 1][0], p[i + 1][1], half);
     for (i = 0; i + 1 < n; i++)
         total += sqrtf((p[i + 1][0] - p[i][0]) * (p[i + 1][0] - p[i][0]) + (p[i + 1][1] - p[i][1]) * (p[i + 1][1] - p[i][1]));
     for (i = 0; i + 1 < n; i++) {
@@ -1725,6 +1760,25 @@ static void disc_at(float x, float y, float h, float r, int n, uint32_t rgb)
 
 /* A round tree at (x, y), `s` its size: solid (collide 1: a spire at LOW too, and a collision box), or only
  * MEDIUM and HIGH's (0) or HIGH's (-1): a garden's, behind hedges and houses. col 0: a green of the woods'. */
+/* Whether a crown of radius r at (x, y) keeps off every road's surface: the main roads (road_distance: they
+ * may be drawn later) and every ribbon drawn so far (a town's streets are, before its blocks), 0.3 m to spare.
+ * The towns' round trees were kept off the main roads only: some stood in a town's street (the owner saw them,
+ * 2026-12-03: 12 crowns over a road, 9 standing on it, some solid). */
+static int crown_clear(float x, float y, float r)
+{
+    int k;
+    if (road_distance(x, y) < 4.5f + r + 0.3f)
+        return 0;
+    for (k = 0; k < nnoted_road; k++) {
+        float ax = noted_road[k][0], ay = noted_road[k][1], sx = noted_road[k][2] - ax, sy = noted_road[k][3] - ay;
+        float l2 = sx * sx + sy * sy, t = l2 > 1e-9f ? DGK_CLAMP(((x - ax) * sx + (y - ay) * sy) / l2, 0.0f, 1.0f) : 0;
+        float dx = ax + sx * t - x, dy = ay + sy * t - y;
+        if (dx * dx + dy * dy < (noted_road[k][4] + r + 0.3f) * (noted_road[k][4] + r + 0.3f))
+            return 0;
+    }
+    return 1;
+}
+
 static void tree_round(float x, float y, float s, uint32_t col, int collide)
 {
     static const uint32_t leaves[] = { 0x3E9E3Au, 0x4CB040u, 0x2F8A38u, 0x6AC24Au };
@@ -1732,6 +1786,9 @@ static void tree_round(float x, float y, float s, uint32_t col, int collide)
     int save = variant;
     if (!col)
         col = leaves[dgk_rng_below(&rng, 4)];
+    /* (after the colour's draw, so the world's random sequence is the same whether it is planted or not) */
+    if (!crown_clear(x, y, collide > 0 ? s * 1.1f * 1.415f : s * 1.25f))   /* (LOW's spire: its square base's corner) */
+        return;
     if (collide > 0) {                               /* LOW: a four-sided spire, 4 triangles */
         variant = WG_LOW_ONLY;
         pyramid(x, y, 0, s * 1.1f, g + 0.4f, g + 2.4f + s * 2.6f, col);
@@ -1883,6 +1940,7 @@ static void frustum(float x, float y, float z0, float z1, float r0, float r1, in
 static void pyramid(float x, float y, float angle, float half, float z0, float z1, uint32_t rgb)
 {
     cmesh *m = chunk_for(x, y);
+    note_crown(x, y, half * 1.41f);
     int k;
     for (k = 0; k < 4; k++) {
         float a0 = angle + WG_PI / 4 + k * WG_PI / 2, a1 = a0 + WG_PI / 2, r = half * 1.41421356f;
@@ -2921,8 +2979,10 @@ static void build_roadside(void)
                         bushes++;
                         if ((h >> 24) % 3 == 0) {
                             float x2 = x + dx / l * 1.6f, y2 = y + dy / l * 1.6f;
-                            blob(x2, y2, ground(x2, y2) + r * 0.45f, r, r * 0.8f, bush[((h >> 20) + 1) % 3]);
-                            bushes++;
+                            if (verge_ok(x2, y2)) {      /* (the second bush on the verge too) */
+                                blob(x2, y2, ground(x2, y2) + r * 0.45f, r, r * 0.8f, bush[((h >> 20) + 1) % 3]);
+                                bushes++;
+                            }
                         }
                     }
                 }
@@ -2945,7 +3005,7 @@ static void build_trees(void)
             float dx = x - places[i].x, dy = y - places[i].y;
             near = dx * dx + dy * dy < (places[i].r + 50) * (places[i].r + 50);
         }
-        if (near || road_distance(x, y) < 18.0f)
+        if (near || road_distance(x, y) < 18.0f || !crown_clear(x, y, 3.6f))    /* (3.6: the widest crown's) */
             continue;
         g = ground(x, y);
         variant = WG_LOW_ONLY;
@@ -2959,6 +3019,7 @@ static void build_trees(void)
                                   { x - s, c0, -(y + s) }, { x - s, c1, -(y - s) }, { x + s, c1, -(y - s) },
                                   { x + s, c1, -(y + s) }, { x - s, c1, -(y + s) } };
                 col = leaves[dgk_rng_below(&rng, 4)];
+                note_crown(x, y, s * 1.41f);
                 quad(v[4], v[5], v[6], v[7], col, -1);
                 quad(v[0], v[1], v[5], v[4], col, -1);
                 quad(v[1], v[2], v[6], v[5], col, -1);
@@ -2974,6 +3035,7 @@ static void build_trees(void)
             float v[5][3] = { { x - s, g + 0.6f, -(y - s) }, { x + s, g + 0.6f, -(y - s) }, { x + s, g + 0.6f, -(y + s) },
                               { x - s, g + 0.6f, -(y + s) }, { x, top, -y } };
             uint32_t col = leaves[dgk_rng_below(&rng, 4)];
+            note_crown(x, y, s * 1.41f);
             quad(v[0], v[1], v[4], v[4], col, -1);
             quad(v[1], v[2], v[4], v[4], col, -1);
             quad(v[2], v[3], v[4], v[4], col, -1);
@@ -3572,6 +3634,37 @@ static void report(const char *path)
     }
 }
 
+/* The crowns over a road's surface (any of the crown within a ribbon's half width) and the trunks on it. */
+static void road_overlaps(void)
+{
+    int i, k, over = 0, trunks = 0, shown = 0;
+    for (i = 0; i < nnoted_crown; i++) {
+        float x = noted_crown[i][0], y = noted_crown[i][1], r = noted_crown[i][2], best = 1e30f, half = 0;
+        int near_k = 0;
+        for (k = 0; k < nnoted_road; k++) {
+            float ax = noted_road[k][0], ay = noted_road[k][1], sx = noted_road[k][2] - ax, sy = noted_road[k][3] - ay;
+            float l2 = sx * sx + sy * sy, t = l2 > 1e-9f ? DGK_CLAMP(((x - ax) * sx + (y - ay) * sy) / l2, 0.0f, 1.0f) : 0;
+            float dx = ax + sx * t - x, dy = ay + sy * t - y, d = sqrtf(dx * dx + dy * dy) - noted_road[k][4];
+            if (d < best) {
+                best = d;
+                half = noted_road[k][4];
+                near_k = k;
+            }
+        }
+        if (best < r) {
+            over++;
+            if (best < 0)
+                trunks++;
+            if (shown++ < 6)
+                printf("fwgen: foliage over a road: (%.0f, %.0f), %.1f m across, its middle %.1f m from the edge of a "
+                       "%.1f m road (its segment %d of %d noted: (%.0f, %.0f) to (%.0f, %.0f))\n", x, y, 2 * r, best,
+                       2 * half, near_k, nnoted_road, noted_road[near_k][0], noted_road[near_k][1], noted_road[near_k][2],
+                       noted_road[near_k][3]);
+        }
+    }
+    printf("fwgen: foliage over a road's surface: %d (%d with its middle on it)\n", over, trunks);
+}
+
 int main(int argc, char **argv)
 {
     static wg_depot depots[WG_MAX_PLACES];
@@ -3638,6 +3731,7 @@ int main(int argc, char **argv)
     add_box(-1, WG_SIZE / 2, WG_SIZE / 2, 1, WG_PI / 2);
     add_box(WG_SIZE + 1, WG_SIZE / 2, WG_SIZE / 2, 1, WG_PI / 2);
     build_tour();
+    road_overlaps();
     if (write_pack(argv[2], depots) != 0)
         return 1;
     report(argv[2]);

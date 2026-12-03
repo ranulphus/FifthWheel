@@ -522,7 +522,11 @@ the town:
   road (tools/fwgen.c's seg_road_distance), where once only its middle was
   checked and the owner saw some lying across a road (2026-12-03: 58
   hedges and 105 pavement pieces on a road's asphalt, now none; fwgen
-  prints the count).
+  prints the count). Trees and bushes likewise: a crown is planted only
+  clear of every road's surface, a town's streets included (crown_clear;
+  the towns' round trees were kept off the main roads only, and the owner
+  saw some in a street: 12 crowns over a road, 9 standing on it, some of
+  them solid; now none, fwgen counting every crown against every ribbon).
 - **A landmark** in the block nearest the middle that main roads leave
   clear, a different one in each town: a church with a spire (towns 0 and
   4), a water tower (1), a town hall with a portico and a clock tower (2), a
