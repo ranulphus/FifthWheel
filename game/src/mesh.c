@@ -202,8 +202,11 @@ void mb_rbox(builder *b, float x0, float y0, float z0, float x1, float y1, float
             int n = (c + 1) % cols;
             quad_idx(b, grid[t][c], grid[t + 1][c], grid[t + 1][n], grid[t][n]);
         }
-    quad_idx(b, grid[rows - 1][0], grid[rows - 1][k + 1], grid[rows - 1][2 * (k + 1)], grid[rows - 1][3 * (k + 1)]);
-    quad_idx(b, grid[0][3 * (k + 1)], grid[0][2 * (k + 1)], grid[0][k + 1], grid[0][0]);
+    /* The flat top and bottom: the quarters go round clockwise seen from above (+x towards +z), so the top takes
+     * them backwards. Wound the other way, both were culled: a hole in every rounded roof at MEDIUM and HIGH,
+     * the cab's among them (2026-12-03). */
+    quad_idx(b, grid[rows - 1][3 * (k + 1)], grid[rows - 1][2 * (k + 1)], grid[rows - 1][k + 1], grid[rows - 1][0]);
+    quad_idx(b, grid[0][0], grid[0][k + 1], grid[0][2 * (k + 1)], grid[0][3 * (k + 1)]);
 }
 
 void mb_cylinder(builder *b, int axis, const float *c, float radius, float half, int n, uint32_t side, uint32_t ends,
