@@ -10,6 +10,7 @@ typedef struct lorry_meshes {
     dgk_mesh chassis, cab, trailer[TRAILER_TYPES];
     builder chassis_b, cab_b, trailer_b[TRAILER_TYPES];   /* their normals: lit again as they turn */
     int quality;                                          /* detail.h's models: 0 boxes .. 2 rounder */
+    float cab_top;                                        /* metres: the cab's roof (its style's) */
 } lorry_meshes;
 
 /* How the cab sits on its springs (looks only): degrees of roll (to the
@@ -42,5 +43,8 @@ void lorry_shadow_trailer(float kx, float ky, float heading, const world *w);
 /* Any footprint: from a0 to a1 metres along `heading` from (x, y), `half` wide either side (the cars'). */
 void lorry_shadow_footprint(const world *w, float x, float y, float heading, float a0, float a1, float half);
 void lorry_shadows_end(void);
+/* Real shadows (shadow.h): the boxes roughly the rig's shape, and a standing trailer's, for shadow_box. */
+void lorry_shadow_boxes(const lorry_meshes *m, const rig *r, const world *w);
+void lorry_shadow_boxes_trailer(int type, float kx, float ky, float heading, const world *w);
 
 #endif

@@ -52,6 +52,7 @@
 #include "guides.h"
 #include "dgk/save.h"
 #include "probe.h"
+#include "shadow.h"
 #include "sky.h"
 #include "sound.h"
 #include <GL/gl.h>
@@ -223,6 +224,7 @@ static void detail_apply(game *g)
     g->det = detail_effective(g->presets, g->detail_chosen, g->gov.notch);
     g->det.far = detail_far(&g->det, g->engine);
     g->fog_on = detail_fog(&g->det, g->engine);
+    g->real_shadows = g->det.shadows && dgk_app.stencil_bits > 0;
     g->cam.pitch_min = g->det.pitch_min * 3.14159265f / 180.0f;
     g->cam.lookahead = g->det.lookahead;
     g->w.models = g->det.models;                     /* the world's runs for this detail (CVAR) */
@@ -264,8 +266,9 @@ static void detail_start(game *g)
     g->gov.on = !dgk_app.fixed && !dgk_test_active() && dgk_cfg_int(&g->cfg, "governor", 1);
     g->cam.zoom = g->zoom_wanted >= 0 ? g->zoom_wanted : 1;
     detail_apply(g);
-    dgk_log("FW-CFG detail %s (%s), governor %s, transform engine %s, fog %s, far %.0f m", detail_name[g->detail_chosen],
-            why, g->gov.on ? "on" : "off", g->engine ? "yes" : "no", g->fog_on ? "GL" : "haze", g->det.far);
+    dgk_log("FW-CFG detail %s (%s), governor %s, transform engine %s, fog %s, far %.0f m, shadows %s",
+            detail_name[g->detail_chosen], why, g->gov.on ? "on" : "off", g->engine ? "yes" : "no",
+            g->fog_on ? "GL" : "haze", g->det.far, g->real_shadows ? "real" : "soft");
 }
 
 /* -highlights' pieces and the gaps between them (below). */
@@ -1005,7 +1008,7 @@ static void draw(void *u, float alpha)
     if (g->cal.step == CAL_OFF && menu_draw_scene(g, alpha))
         return;
     if (g->hl_ff) {                                  /* between the highlights' pieces: nothing to time */
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | (dgk_app.stencil_bits ? GL_STENCIL_BUFFER_BIT : 0));
         dgk_gfx_overlay_begin();
         dgk_text(&g->font, 230, 230, 1.0f, 0xFFFFFFFFu, "FAST FORWARD");
         dgk_gfx_overlay_end();
@@ -1016,7 +1019,7 @@ static void draw(void *u, float alpha)
     r.y = g->r_prev.y + (g->r.y - g->r_prev.y) * alpha;
     r.heading = lerp_angle(g->r_prev.heading, g->r.heading, alpha);
     r.trailer_heading = lerp_angle(g->r_prev.trailer_heading, g->r.trailer_heading, alpha);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | (dgk_app.stencil_bits ? GL_STENCIL_BUFFER_BIT : 0));
     {
         float tx = g->cam_prev.tx + (g->cam.tx - g->cam_prev.tx) * alpha;
         float ty = g->cam_prev.ty + (g->cam.ty - g->cam_prev.ty) * alpha;
@@ -1040,12 +1043,26 @@ static void draw(void *u, float alpha)
             bay_draw(&g->jobs, &r, &g->w, dgk_app.ticks);
         }
         float reach = g->det.far * 0.65f;
-        lorry_shadows_begin();
-        lorry_shadow_rig(&r, &g->w);
-        for (i = 0; i < n; i++)
-            lorry_shadow_trailer(standing[i]->x, standing[i]->y, standing[i]->heading, &g->w);
-        traffic_shadows(&g->traffic, &g->w, alpha, r.x, r.y, reach);
-        lorry_shadows_end();
+        /* Real shadows before the vehicles are drawn: the volumes counted against the world alone, so no vehicle
+         * shades itself where its box stands proud of its rounded body (one vehicle's shadow on another is the
+         * price); a vehicle's own faces from the sun are dark with its lighting. */
+        if (g->real_shadows) {
+            shadow_volumes_begin();
+            lorry_shadow_boxes(&g->lorry, &r, &g->w);
+            for (i = 0; i < n; i++)
+                lorry_shadow_boxes_trailer(standing[i]->type, standing[i]->x, standing[i]->y, standing[i]->heading,
+                                           &g->w);
+            traffic_shadow_boxes(&g->traffic, &g->w, alpha, r.x, r.y, reach);
+            shadow_volumes_end();
+        }
+        if (!g->real_shadows) {
+            lorry_shadows_begin();
+            lorry_shadow_rig(&r, &g->w);
+            for (i = 0; i < n; i++)
+                lorry_shadow_trailer(standing[i]->x, standing[i]->y, standing[i]->heading, &g->w);
+            traffic_shadows(&g->traffic, &g->w, alpha, r.x, r.y, reach);
+            lorry_shadows_end();
+        }
         mb_light_begin();                            /* (GL lights them on the transform engine: mesh.h) */
         lorry_draw(&g->lorry, &r, &g->w, &g->fxs.sway);
         traffic_draw(&g->traffic, &g->w, alpha, r.x, r.y, reach);
@@ -1245,11 +1262,13 @@ int main(int argc, char **argv)
         /* The screen size and vsync from the settings, unless the command line says. */
         static char *args[64], mode[16];
         static dgk_cfg early;
-        int n = 0, has_mode = 0, has_vsync = 0, has_colour = 0;
-        for (i = 0; i < argc && n < 58; i++) {
+        int n = 0, has_mode = 0, has_vsync = 0, has_colour = 0, has_stencil = 0, colour32 = 0;
+        for (i = 0; i < argc && n < 56; i++) {
             has_mode |= !strcmp(argv[i], "-mode");
             has_vsync |= !strcmp(argv[i], "-novsync");
             has_colour |= !strcmp(argv[i], "-colour");
+            has_stencil |= !strcmp(argv[i], "-stencil");
+            colour32 |= !strcmp(argv[i], "-colour") && i + 1 < argc && !strcmp(argv[i + 1], "32");
             args[n++] = argv[i];
         }
         if (dgk_cfg_load(&early, g.cfg_path) == 0) {
@@ -1265,7 +1284,14 @@ int main(int argc, char **argv)
             if (dgk_cfg_get(&early, "video.colour") && !has_colour) {
                 args[n++] = (char *)"-colour";
                 args[n++] = (char *)(dgk_cfg_int(&early, "video.colour", 16) == 32 ? "32" : "16");
+                colour32 = dgk_cfg_int(&early, "video.colour", 16) == 32;
             }
+        }
+        /* At 32-bit colour a stencil buffer too, for HIGH's real shadows (DOS-GL's cards with one have it at 32
+         * bits only; without one the shadows stay soft). */
+        if (colour32 && !has_stencil) {
+            args[n++] = (char *)"-stencil";
+            args[n++] = (char *)"8";
         }
         args[n] = NULL;
         return dgk_app_run(&desc, &g, n, args);

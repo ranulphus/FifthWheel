@@ -307,6 +307,20 @@ the buffer still shown on the Rage 128 (its flip waited for the retrace):
 the owner saw frames painted; DOS-GL's r128flip (45ee486) flips at the
 next scan line instead, and the owner saw it clean.
 
+## Real shadows (2026-12-03)
+
+The stencil volumes at HIGH, 32-bit colour, DOS-GL eba1d7d, 2,969 frames,
+`DGL_VSYNC=0` (DOS-GL ran them, without its statistics):
+
+| Card, run | soft fps | real fps |
+|---|---|---|
+| Radeon X1650 Pro (athlon64), FW1H | 306.5 | 278.6 |
+| Radeon X1650 Pro, HIGH at normal zoom | 328.2 | 297.4 |
+
+About 0.3 ms a frame. On the owner's T42 (Radeon Mobility 7500, DOS-GL's m7
+branch) FW1H with the retrace ran at 41.8 fps, most frames at the panel's
+60 Hz.
+
 ## LOW's lower camera and the hulled shadows (2026-11-27)
 
 LOW at speed comes down to 40 degrees (was 52) and aims 1.2 s of travel

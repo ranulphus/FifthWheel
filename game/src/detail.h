@@ -29,6 +29,9 @@ typedef struct detail {
     /* seconds of travel the camera aims ahead of the rig at speed: LOW's 1.2 (its camera stays higher, the
      * owner found little road ahead, 2026-11-27), MEDIUM's and HIGH's 0.6 */
     float lookahead;
+    /* 1: real shadows for the moving vehicles (shadow.c's stencil volumes) where the screen has a stencil buffer
+     * (32-bit colour on DOS-GL's cards that have one); 0, or no stencil: the soft shadows under them */
+    int shadows;
 } detail;
 
 extern const char *const detail_name[DETAILS];

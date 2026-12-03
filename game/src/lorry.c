@@ -2,6 +2,7 @@
  * and the big cab if bought) on a chassis with big wheels; a tall box
  * trailer, a flatbed with crates, a tanker. */
 #include "lorry.h"
+#include "shadow.h"
 #include <GL/gl.h>
 #include <math.h>
 
@@ -174,6 +175,7 @@ void lorry_style(lorry_meshes *m, uint32_t paint, int decal_kind, int cab)
     const int q = m->quality;
     builder *b = &m->cab_b;
     int i, s;
+    m->cab_top = top;
     mb_init(b, cp, cc, ci, TV, TT);
     mb_normals(b, cn, cb);
     if (!q) {                                        /* the boxes, as they always were */
@@ -450,6 +452,32 @@ void lorry_shadow_trailer(float kx, float ky, float heading, const world *w)
 void lorry_shadow_footprint(const world *w, float x, float y, float heading, float a0, float a1, float half)
 {
     shadow(w, x, y, heading, a0, a1, half);
+}
+
+/* The boxes inside each body, a few centimetres in, so a lit face of the body isn't shaded by its own box. */
+void lorry_shadow_boxes_trailer(int type, float kx, float ky, float heading, const world *w)
+{
+    if (type == TRAILER_BOX) {
+        shadow_box(w, kx, ky, heading, -12.55f, 0.95f, 1.24f, 1.25f, 4.15f);
+    } else if (type == TRAILER_FLATBED) {
+        shadow_box(w, kx, ky, heading, -12.55f, 0.95f, 1.24f, 1.25f, 1.5f);      /* the deck */
+        shadow_box(w, kx, ky, heading, -11.95f, -7.25f, 1.06f, 1.55f, 3.25f);    /* the crates */
+        shadow_box(w, kx, ky, heading, -6.35f, -1.65f, 1.06f, 1.55f, 2.75f);
+        shadow_box(w, kx, ky, heading, 0.62f, 0.98f, 1.16f, 1.55f, 3.15f);       /* the headboard */
+    } else {
+        shadow_box(w, kx, ky, heading, -12.35f, 0.55f, 1.2f, 1.4f, 3.9f);        /* the tank, as a box */
+    }
+}
+
+void lorry_shadow_boxes(const lorry_meshes *m, const rig *r, const world *w)
+{
+    float top = m->cab_top > 0 ? m->cab_top : 3.4f, hx, hy;
+    shadow_box(w, r->x, r->y, r->heading, -1.05f, 4.85f, 1.15f, 0.55f, 1.3f);  /* the chassis */
+    shadow_box(w, r->x, r->y, r->heading, 1.65f, 4.85f, 1.15f, 1.3f, top - 0.05f);   /* the cab */
+    if (!r->has_trailer)
+        return;
+    rig_hitch(r, &hx, &hy);
+    lorry_shadow_boxes_trailer(r->trailer_type, hx, hy, r->trailer_heading, w);
 }
 
 void lorry_shadows_end(void)

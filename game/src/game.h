@@ -48,6 +48,7 @@ typedef struct game {
     detail det;                     /* in force now */
     int engine;                     /* the card's transform engine does lighting, fog, buffers (detail_engine) */
     int fog_on;                     /* GL fog drawn (detail_fog), else the haze */
+    int real_shadows;               /* shadow.c's volumes (the detail's shadows, a stencil buffer), else soft ones */
     const char *budget_path;
     menu men;                       /* the title, pause and options screens */
     int title_wanted;               /* -title (tests: the title even with -test) */

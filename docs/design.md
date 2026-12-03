@@ -307,6 +307,22 @@ shadows are drawn with depth testing off, over whatever is there, and the
 lorries then over them. With a trailer, the tractor's shadow starts at the
 trailer's nose, so the two do not darken each other where they overlap.
 
+**Real shadows** (game/src/shadow.c; the owner's "try stencil shadows",
+2026-12-03, and "Looked right" on the T42) replace the soft ones at HIGH
+where the screen has a stencil buffer (BUDGET.CFG's `shadows`; 32-bit
+colour on the cards that have one: the Matrox G400 to G550, the Rage 128,
+the Radeons, the GeForce FX and 7 series; Fifth Wheel asks `-stencil 8`
+whenever it asks 32-bit). Each moving vehicle has a few closed boxes inside
+its body (the tractor's chassis and cab, a trailer's box, deck and load or
+tank, a car), and each box throws a volume along the baked shadows' sun:
+0.35 m south-east for each metre of height, 30 m down past its top. The
+volumes are counted into the stencil (z-pass: front faces up, back faces
+down, the camera always above them), and one dark quad over the screen
+shades where the count is not zero, whatever lies there. It is all done
+before the vehicles are drawn: no body shades itself where its box stands
+proud of its rounded edges, and a vehicle's shadow does not fall on another
+(the price). 86Box's G450 at 32 bits draws it as Mesa does.
+
 ## Controls (game/src/input.c)
 
 The keyboard's digital keys are smoothed so they steer like a wheel. A

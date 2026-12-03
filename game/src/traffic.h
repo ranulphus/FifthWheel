@@ -75,5 +75,7 @@ void traffic_shadows(const traffic *t, const world *w, float alpha, float cx, fl
 void traffic_draw(const traffic *t, const world *w, float alpha, float cx, float cy, float reach);
 /* A kind's half length, half width and height in metres. */
 void traffic_size(int kind, float *hl, float *hw, float *height);
+/* Real shadows (shadow.h): a box each, for shadow_box. */
+void traffic_shadow_boxes(const traffic *t, const world *w, float alpha, float cx, float cy, float reach);
 
 #endif

@@ -1,6 +1,7 @@
 /* traffic.c - toy cars on the roads (see traffic.h). */
 #include "traffic.h"
 #include "dgk/app.h"
+#include "shadow.h"
 #include "lorry.h"
 #include "mesh.h"
 #include "dgk/log.h"
@@ -1014,6 +1015,17 @@ void traffic_shadows(const traffic *t, const world *w, float alpha, float cx, fl
         if (pose(&t->cars[i], alpha, cx, cy, reach, &x, &y, &h))
             lorry_shadow_footprint(w, x, y, h, -K(&t->cars[i]).hl - 0.1f, K(&t->cars[i]).hl + 0.1f,
                                    K(&t->cars[i]).hw + 0.05f);
+    }
+}
+
+void traffic_shadow_boxes(const traffic *t, const world *w, float alpha, float cx, float cy, float reach)
+{
+    int i;
+    for (i = 0; i < t->ncars; i++) {
+        float x, y, h;
+        const kind_spec *k = &K(&t->cars[i]);     /* its body: in from its ends and sides, under its roof */
+        if (pose(&t->cars[i], alpha, cx, cy, reach, &x, &y, &h))
+            shadow_box(w, x, y, h, -k->hl + 0.05f, k->hl - 0.05f, k->hw - 0.05f, 0.35f, k->height - 0.27f);
     }
 }
 
