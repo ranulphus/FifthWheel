@@ -1131,6 +1131,60 @@ static float road_distance(float x, float y)
     return sqrtf(best);
 }
 
+/* The least distance from a point on the segment (ax, ay)-(bx, by) to a main road's middle line or into a
+ * roundabout's ring: road_distance for a whole stretch, not only at its middle (a hedge or a pavement 16 m long
+ * could lie across a road with its middle well clear of it). */
+static float seg_seg2(float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy)
+{
+    float ux = bx - ax, uy = by - ay, vx = dx - cx, vy = dy - cy, wx = ax - cx, wy = ay - cy;
+    float den = ux * vy - uy * vx, best = 1e30f, t, q[4][4];
+    int k;
+    if (den != 0) {                                  /* crossing: the segments meet */
+        float s1 = (vx * wy - vy * wx) / den, s2 = (ux * wy - uy * wx) / den;
+        if (s1 >= 0 && s1 <= 1 && s2 >= 0 && s2 <= 1)
+            return 0;
+    }
+    /* else the nearest is at an end of one of them */
+    q[0][0] = ax; q[0][1] = ay; q[0][2] = cx; q[0][3] = cy;
+    q[1][0] = bx; q[1][1] = by; q[1][2] = cx; q[1][3] = cy;
+    q[2][0] = cx; q[2][1] = cy; q[2][2] = ax; q[2][3] = ay;
+    q[3][0] = dx; q[3][1] = dy; q[3][2] = ax; q[3][3] = ay;
+    for (k = 0; k < 4; k++) {
+        float px = q[k][0], py = q[k][1], sx = k < 2 ? vx : ux, sy = k < 2 ? vy : uy, l2 = sx * sx + sy * sy, ex, ey;
+        t = l2 > 1e-9f ? DGK_CLAMP(((px - q[k][2]) * sx + (py - q[k][3]) * sy) / l2, 0.0f, 1.0f) : 0.0f;
+        ex = q[k][2] + sx * t - px;
+        ey = q[k][3] + sy * t - py;
+        if (ex * ex + ey * ey < best)
+            best = ex * ex + ey * ey;
+    }
+    return best;
+}
+
+static float seg_road_distance(float ax, float ay, float bx, float by)
+{
+    float best = 1e30f;
+    int i, e;
+    for (i = 0; i < ntowns; i++) {                /* a roundabout: its ring, and all inside it */
+        float sx = bx - ax, sy = by - ay, l2 = sx * sx + sy * sy, t, dx, dy, d;
+        t = l2 > 1e-9f ? DGK_CLAMP(((places[i].x - ax) * sx + (places[i].y - ay) * sy) / l2, 0.0f, 1.0f) : 0.0f;
+        dx = ax + sx * t - places[i].x;
+        dy = ay + sy * t - places[i].y;
+        d = DGK_MAX(sqrtf(dx * dx + dy * dy) - WG_RING_R, 0.0f);
+        if (d * d < best)
+            best = d * d;
+    }
+    for (e = 0; e < nedges; e++)
+        for (i = (int)edges[e].first_point; i + 1 < (int)(edges[e].first_point + edges[e].npoints); i++) {
+            float d = seg_seg2(ax, ay, bx, by, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
+            if (d < best)
+                best = d;
+        }
+    return sqrtf(best);
+}
+
+/* What lies on a main road's 9 m of asphalt, counted as it is made (printed after the world: should be none). */
+static int over_road_hedges, over_road_pavements;
+
 /* A town's street from (x0, y0) to (x1, y1) at height h, in pieces 16 m
  * long: a triangle goes to the chunk holding its middle, so one long quad
  * was drawn only while that chunk was in view, and the fog (worked out at
@@ -1530,11 +1584,76 @@ static void terrace_row(const place *t, const bframe *f, float a, float b, int s
     }
 }
 
+/* A pavement's piece along a block's side from a to b (along u for a v-street, along v for a u-street), its
+ * middle line 5.5 m from the street's: clear of every main road by 6.5 m (past the asphalt and the kerb). */
+static int pavement_clear(const place *t, int across, float at, float dir, float a, float b)
+{
+    float x0, y0, x1, y1;
+    if (across) {
+        town_frame(t, at + dir * 5.5f, a, &x0, &y0);
+        town_frame(t, at + dir * 5.5f, b, &x1, &y1);
+    } else {
+        town_frame(t, a, at + dir * 5.5f, &x0, &y0);
+        town_frame(t, b, at + dir * 5.5f, &x1, &y1);
+    }
+    return seg_road_distance(x0, y0, x1, y1) >= 6.5f;
+}
+
+/* The piece itself: 2 m of stone, raised, and its kerb on the street's side. */
+static void pavement_piece(const place *t, int across, float at, float dir, float a, float b)
+{
+    const float in = 4.5f, out = 6.5f, lift = 0.3f;
+    float q[4][2], p[4][3], pk[4][3], up[3] = { 0, 1, 0 }, kout[3];
+    int k;
+    for (k = 0; k < 4; k++) {
+        float al = k == 0 || k == 3 ? a : b, off = k < 2 ? in : out;
+        if (across)
+            town_frame(t, at + dir * off, al, &q[k][0], &q[k][1]);
+        else
+            town_frame(t, al, at + dir * off, &q[k][0], &q[k][1]);
+        p[k][0] = q[k][0];
+        p[k][1] = t->h + lift;
+        p[k][2] = -q[k][1];
+    }
+    if (seg_road_distance((q[0][0] + q[3][0]) * 0.5f, (q[0][1] + q[3][1]) * 0.5f, (q[1][0] + q[2][0]) * 0.5f,
+                          (q[1][1] + q[2][1]) * 0.5f) < 4.5f + 1.0f && over_road_pavements++ < 4)
+        printf("fwgen: a pavement on a road: (%.0f, %.0f) to (%.0f, %.0f)\n", q[0][0], q[0][1], q[2][0], q[2][1]);
+    tex_tile = WG_TX_PAVING;
+    tex_quad = 1;
+    face(chunk_for((q[0][0] + q[2][0]) * 0.5f, (q[0][1] + q[2][1]) * 0.5f), p, 4, up, 0xCFC9BCu, -1e9f);
+    tex_tile = WG_TX_PLAIN;
+    tex_quad = 0;
+    for (k = 0; k < 2; k++) {                /* the kerb: the street side's face */
+        pk[k][0] = p[k][0];
+        pk[k][2] = p[k][2];
+        pk[k][1] = t->h + lift;
+        pk[3 - k][0] = p[k][0];
+        pk[3 - k][2] = p[k][2];
+        pk[3 - k][1] = t->h + 0.1f;
+    }
+    {
+        float wx, wy;
+        if (across) {
+            town_frame(t, -dir, 0, &wx, &wy);
+            town_frame(t, 0, 0, &kout[0], &kout[2]);
+        } else {
+            town_frame(t, 0, -dir, &wx, &wy);
+            town_frame(t, 0, 0, &kout[0], &kout[2]);
+        }
+        kout[0] = wx - kout[0];
+        kout[1] = 0;
+        kout[2] = -(wy - kout[2]);
+    }
+    variant = WG_HIGH_ONLY;
+    face(chunk_for(p[0][0], -p[0][2]), pk, 4, kout, 0xEDE9DFu, -1e9f);
+    variant = WG_MEDIUM_UP;
+}
+
 /* Pavements (MEDIUM and HIGH) along a block's four sides: 2 m of stone, raised, a kerb on the street's side;
  * in 16 m pieces, none across a main road or the roundabout. */
 static void pavements(const place *t, float u0, float u1, float v0, float v1)
 {
-    const float in = 4.5f, out = 6.5f, lift = 0.3f;
+    const float in = 4.5f, out = 6.5f;
     int side;
     variant = WG_MEDIUM_UP;
     for (side = 0; side < 4; side++) {
@@ -1543,50 +1662,28 @@ static void pavements(const place *t, float u0, float u1, float v0, float v1)
         float at = side == 0 ? v0 : side == 1 ? v1 : side == 2 ? u0 : u1, dir = (side & 1) ? -1.0f : 1.0f;
         float a0 = across ? v0 + out : u0 + in, a1 = across ? v1 - out : u1 - in, a;
         for (a = a0; a < a1 - 0.5f; a += 16.0f) {
-            float b = DGK_MIN(a + 16.0f, a1), q[4][2], p[4][3], pk[4][3], up[3] = { 0, 1, 0 }, kout[3];
-            float mu = across ? at + dir * 5.5f : (a + b) * 0.5f, mv = across ? (a + b) * 0.5f : at + dir * 5.5f;
-            int k;
-            town_frame(t, mu, mv, &q[0][0], &q[0][1]);
-            if (road_distance(q[0][0], q[0][1]) < 6.5f)
+            /* The piece, whole where its middle line is clear of the main roads (6.5 m: past the asphalt and the
+             * kerb), else in 2 m steps, the runs that are: none across a road (the owner saw some, 2026-12-03:
+             * 105 lay on one, kept off it only by their middle point). */
+            float b = DGK_MIN(a + 16.0f, a1), s0, s1;
+            int n, k, run = -1;
+            if (pavement_clear(t, across, at, dir, a, b)) {
+                pavement_piece(t, across, at, dir, a, b);
                 continue;
-            for (k = 0; k < 4; k++) {
-                float al = k == 0 || k == 3 ? a : b, off = k < 2 ? in : out;
-                if (across)
-                    town_frame(t, at + dir * off, al, &q[k][0], &q[k][1]);
-                else
-                    town_frame(t, al, at + dir * off, &q[k][0], &q[k][1]);
-                p[k][0] = q[k][0];
-                p[k][1] = t->h + lift;
-                p[k][2] = -q[k][1];
             }
-            tex_tile = WG_TX_PAVING;
-            tex_quad = 1;
-            face(chunk_for((q[0][0] + q[2][0]) * 0.5f, (q[0][1] + q[2][1]) * 0.5f), p, 4, up, 0xCFC9BCu, -1e9f);
-            tex_tile = WG_TX_PLAIN;
-            tex_quad = 0;
-            for (k = 0; k < 2; k++) {                /* the kerb: the street side's face */
-                pk[k][0] = p[k][0];
-                pk[k][2] = p[k][2];
-                pk[k][1] = t->h + lift;
-                pk[3 - k][0] = p[k][0];
-                pk[3 - k][2] = p[k][2];
-                pk[3 - k][1] = t->h + 0.1f;
-            }
-            {
-                float wx, wy;
-                if (across) {
-                    town_frame(t, -dir, 0, &wx, &wy);
-                    town_frame(t, 0, 0, &kout[0], &kout[2]);
-                } else {
-                    town_frame(t, 0, -dir, &wx, &wy);
-                    town_frame(t, 0, 0, &kout[0], &kout[2]);
+            n = DGK_MAX((int)ceilf((b - a) / 2.0f), 1);
+            for (k = 0; k <= n; k++) {
+                int clear;
+                s0 = a + (b - a) * k / n;
+                s1 = a + (b - a) * (k + 1) / n;
+                clear = k < n && pavement_clear(t, across, at, dir, s0, s1);
+                if (clear && run < 0)
+                    run = k;
+                if (!clear && run >= 0) {
+                    pavement_piece(t, across, at, dir, a + (b - a) * run / n, s0);
+                    run = -1;
                 }
-                kout[0] = wx - kout[0];
-                kout[1] = 0;
-                kout[2] = -(wy - kout[2]);
             }
-            variant = WG_HIGH_ONLY;
-            face(chunk_for(p[0][0], -p[0][2]), pk, 4, kout, 0xEDE9DFu, -1e9f);
             variant = WG_MEDIUM_UP;
         }
     }
@@ -2689,7 +2786,7 @@ static void build_terrain(void)
  * 1.5 m across and 1 m high, smooth-shaded (three edges, so 4 triangles),
  * into the current run. Nothing collides with it. */
 #define HEDGE_EDGES 3
-static void hedge_stretch(float ax, float ay, float ah, float bx, float by, float bh, uint32_t col)
+static void hedge_piece(float ax, float ay, float ah, float bx, float by, float bh, uint32_t col)
 {
     static const float prof[HEDGE_EDGES][2] = { { -0.75f, -0.2f }, { 0.0f, 1.0f }, { 0.75f, -0.2f } };
     static const float pn[HEDGE_EDGES][2] = { { -0.8f, 0.6f }, { 0.0f, 1.0f }, { 0.8f, 0.6f } };
@@ -2698,6 +2795,8 @@ static void hedge_stretch(float ax, float ay, float ah, float bx, float by, floa
     cmesh *c;
     if (l < 0.5f)
         return;
+    if (seg_road_distance(ax, ay, bx, by) < 4.5f + 0.75f && over_road_hedges++ < 4)
+        printf("fwgen: a hedge on a road: (%.0f, %.0f) to (%.0f, %.0f)\n", ax, ay, bx, by);   /* (none now) */
     nx = -dy / l;
     ny = dx / l;
     c = chunk_for((ax + bx) * 0.5f, (ay + by) * 0.5f);
@@ -2726,6 +2825,38 @@ static void hedge_stretch(float ax, float ay, float ah, float bx, float by, floa
     }
 }
 
+/* How far a hedge's middle line keeps from a main road's: past the asphalt (4.5 m) and its own half (0.75) with
+ * room to spare; the fields' hedges keep 8 m (build_hedges). */
+static float hedge_clear = 4.5f + 0.75f + 0.5f;
+
+/* A stretch of hedge, in the runs of it clear of the main roads (hedge_clear): whole where it is; else in steps
+ * of about 2 m, a gap where a road crosses it. Every hedge comes here, so none lies across a road: the fields'
+ * were kept off only by the middle of a stretch tens of metres long, the gardens' too, the gates' not at all
+ * (58 on a road's asphalt; the owner saw them cutting across, 2026-12-03). */
+static void hedge_stretch(float ax, float ay, float ah, float bx, float by, float bh, uint32_t col)
+{
+    float l = sqrtf((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+    int n, k, run = -1;
+    if (seg_road_distance(ax, ay, bx, by) >= hedge_clear) {
+        hedge_piece(ax, ay, ah, bx, by, bh, col);
+        return;
+    }
+    n = DGK_MAX((int)ceilf(l / 2.0f), 1);
+    for (k = 0; k <= n; k++) {
+        float t0 = (float)k / n, t1 = (float)(k + 1) / n;
+        int clear = k < n && seg_road_distance(ax + (bx - ax) * t0, ay + (by - ay) * t0, ax + (bx - ax) * t1,
+                                               ay + (by - ay) * t1) >= hedge_clear;
+        if (clear && run < 0)
+            run = k;
+        if (!clear && run >= 0) {
+            float r0 = (float)run / n, r1 = (float)k / n;
+            hedge_piece(ax + (bx - ax) * r0, ay + (by - ay) * r0, ah + (bh - ah) * r0, ax + (bx - ax) * r1,
+                        ay + (by - ay) * r1, ah + (bh - ah) * r1, col);
+            run = -1;
+        }
+    }
+}
+
 /* Hedges along the fields' boundaries (MEDIUM and HIGH's run): on each
  * stretch the cuts found, kept off the roads (8 m) and the places' grass,
  * with a gap now and then. */
@@ -2733,6 +2864,7 @@ static void build_hedges(void)
 {
     int h, made = 0;
     variant = WG_MEDIUM_UP;
+    hedge_clear = 8.0f;
     for (h = 0; h < nhedge; h++) {
         const tvert *a = &hedge[h][0], *b = &hedge[h][1];
         float mx = (a->x + b->x) * 0.5f, my = (a->y + b->y) * 0.5f;
@@ -2745,7 +2877,9 @@ static void build_hedges(void)
         made++;
     }
     variant = WG_SHARED;
+    hedge_clear = 4.5f + 0.75f + 0.5f;
     printf("fwgen: %d stretches of hedge\n", made);
+    printf("fwgen: on a main road's asphalt: %d hedges, %d pavements\n", over_road_hedges, over_road_pavements);
 }
 
 /* A roadside spot fit to plant: not on a place's grass, nor near another

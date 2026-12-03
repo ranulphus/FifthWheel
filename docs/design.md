@@ -517,7 +517,12 @@ the town:
   white stripes on it), a sign, the flats' windows above.
 - **Pavements** along every block's sides, raised stone (HIGH: a kerb on
   the street's side), none across a main road; a hedge down the middle of
-  the back gardens.
+  the back gardens. "None across" is checked along each piece's length:
+  a pavement or a hedge is cut back to the runs of it clear of every main
+  road (tools/fwgen.c's seg_road_distance), where once only its middle was
+  checked and the owner saw some lying across a road (2026-12-03: 58
+  hedges and 105 pavement pieces on a road's asphalt, now none; fwgen
+  prints the count).
 - **A landmark** in the block nearest the middle that main roads leave
   clear, a different one in each town: a church with a spire (towns 0 and
   4), a water tower (1), a town hall with a portico and a clock tower (2), a
