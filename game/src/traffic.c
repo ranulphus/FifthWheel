@@ -319,17 +319,56 @@ static float lane_gap(const float (*path)[2], int npath, int from, int closed, f
     return best;
 }
 
+/* A vehicle as the autopilots see it: a car its middle; a longer one a row of points down it, its ends as far in
+ * from its own ends as a car's middle is from a car's (so the lorry keeps the same room behind a bus as behind a
+ * car), at most 2 m apart (so its middle is seen across the lorry's way: one point lets a bus's ends in
+ * unseen, and the buses and box lorries took 6 of 9 knocks in 25 parcel rounds, 2026-12-03). And where it will
+ * be: its lane ahead for the next GAP_AHEAD s at its speed, every 2 m, so the lorry waits for one about to cross
+ * its way (pulling out of a street into a car's path was most of the rest). One stopped (for the lorry, say)
+ * has none, so the two never wait on each other. */
+#define GAP_BODY 5
+#define GAP_AHEAD 1.5f
+#define GAP_POINTS (GAP_BODY + 12)
+
 float traffic_gap(const traffic *t, const float *path, int npath, int from, int closed, float x, float y, float max)
 {
-    float pts[TRAFFIC_MAX][2];
+    float pts[TRAFFIC_MAX * GAP_POINTS][2];
     int i, n = 0, which;
     for (i = 0; i < t->ncars; i++) {
         const car *c = &t->cars[i];
-        if (!c->npath || (c->x - x) * (c->x - x) + (c->y - y) * (c->y - y) > (max + 10) * (max + 10))
+        float reach = K(c).hl - CAR_HL, hc = cosf(c->heading), hs = sinf(c->heading);
+        float ahead = c->knocked > 0 ? 0 : c->v * GAP_AHEAD, ax = c->x, ay = c->y, along = 0, next = 2.0f;
+        int k, m = reach > 0.05f ? DGK_MIN((int)ceilf(2 * reach / 2.0f) + 1, GAP_BODY) : 1, j = c->next, made = 0;
+        if (!c->npath || (c->x - x) * (c->x - x) + (c->y - y) * (c->y - y) >
+                             (max + 10 + reach + ahead) * (max + 10 + reach + ahead))
             continue;
-        pts[n][0] = c->x;
-        pts[n][1] = c->y;
-        n++;
+        for (k = 0; k < m; k++) {
+            float a = m > 1 ? -reach + 2 * reach * k / (m - 1) : 0;
+            pts[n][0] = c->x + a * hc;
+            pts[n][1] = c->y + a * hs;
+            n++;
+        }
+        while (ahead > 2.0f && j < c->npath && made < GAP_POINTS - GAP_BODY) {   /* down its lane */
+            float dx = c->path[j][0] - ax, dy = c->path[j][1] - ay, l = sqrtf(dx * dx + dy * dy);
+            if (along + l >= next && l > 1e-3f) {
+                float u = (next - along) / l;
+                ax += dx * u;
+                ay += dy * u;
+                along = next;
+                if (along > ahead)
+                    break;
+                pts[n][0] = ax;
+                pts[n][1] = ay;
+                n++;
+                made++;
+                next += 2.0f;
+                continue;
+            }
+            along += l;
+            ax = c->path[j][0];
+            ay = c->path[j][1];
+            j++;
+        }
     }
     if (!n || npath < 2)
         return max;

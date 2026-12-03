@@ -475,7 +475,12 @@ lane again; the lorry takes half a point of damage a m/s of closing (a
 third of a wall's), loses up to a quarter of its speed and counts a hit
 (the cab jolts, dust flies). Touched again while it slides it is shoved
 on, no more damage. The autopilots stop 7 m behind a car in their lane
-(`traffic_gap`).
+(`traffic_gap`). They see a longer vehicle as a row of points down it, at
+most 2 m apart, its ends as far in from its own as a car's middle from a
+car's (the same room behind a bus as behind a car), and a moving one's
+lane ahead for the next 1.5 s, every 2 m, so the lorry waits for one about
+to cross its way; one standing has none, so the two never wait on each
+other (2.5 s left the lorry stuck on a parcel round).
 
 Checks (2026-11-20): every job is delivered with no damage and no knock
 (168 of 168); the tour laps without a hit with 12 cars and with 40; with
@@ -486,6 +491,16 @@ cars cost the simulation about 6.5 us a tick on the host, 1-2% of a
 Pentium II 266 by the usual ratio. `-trace N` logs an FW-CARS line (how
 many move, their speed, knocks, turns, give-ways); `-park X:Y:H` starts
 the game with the rig standing there.
+
+Checks with two dozen kept round the lorry (2026-12-03): every job is
+still delivered with no damage and no knock (168 of 168); the tour laps
+without a hit with 24 and with 40 (46,410 and 61,162 ticks, against 40,492
+with the old dozen, the lorry now waiting behind traffic); the career's 8
+jobs and the spender's 5 with none. The 25 parcel rounds, through the
+towns' streets and across their roads, knock 6 (15.1 damage): slow bumps
+at junctions, a turning vehicle's back swinging into the cab or the lorry
+pulling across an oncoming lane. Without the autopilots seeing long
+vehicles and where traffic is going, 9 (31.3).
 
 ## Textures at HIGH (game/src/tex.c, tools/fwgen.c, 2026-11-25)
 
