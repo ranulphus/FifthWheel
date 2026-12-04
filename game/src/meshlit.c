@@ -10,10 +10,15 @@ void mb_engine(int on)
     engine_light = on;
 }
 
+/* GL's glint comes from the eye as it is; mb_relight's (every other card's) as if from overhead. The camera
+ * looks down on the roofs with the sun behind it, so at MB_GLOSS GL's glint peaked there and washed the roofs
+ * pale, once the rounded ones had tops (2026-12-04). At 0.2 the roofs match mb_relight's to a level or two. */
+#define GL_GLOSS 0.2f
+
 void mb_light_begin(void)
 {
     static const GLfloat sun[4] = { -0.45f, 0.75f, -0.48f, 0.0f }, ambient[4] = { 0.58f, 0.58f, 0.58f, 1.0f };
-    static const GLfloat diffuse[4] = { 0.42f, 0.42f, 0.42f, 1.0f }, gloss[4] = { MB_GLOSS, MB_GLOSS, MB_GLOSS, 1.0f };
+    static const GLfloat diffuse[4] = { 0.42f, 0.42f, 0.42f, 1.0f }, gloss[4] = { GL_GLOSS, GL_GLOSS, GL_GLOSS, 1.0f };
     static const GLfloat none[4] = { 0.0f, 0.0f, 0.0f, 1.0f }, white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
     if (!engine_light)
         return;

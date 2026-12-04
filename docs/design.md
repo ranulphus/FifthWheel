@@ -264,7 +264,10 @@ frames a second on a Pentium II 266 with a G200.
   HIGH hands the card the work: the
   world's vertices go into two buffer objects (one per pack) and each chunk
   is drawn from its offset; the lorry and the cars are lit by GL's own
-  light (`meshlit.c`: the same sun, ambient and glint as `mb_relight`); and
+  light (`meshlit.c`: the same sun and ambient as `mb_relight`, its glint
+  0.2 against `mb_relight`'s 0.5: GL's comes from the eye as it is, which
+  looks down on the roofs with the sun behind it, so at 0.5 the roofs came
+  out washed pale once the rounded ones had tops, 2026-12-04); and
   the world ends in GL fog from 0.4 of the far plane to it, with
   `GL_FOG_HINT` `GL_FASTEST` (per-vertex fog, as a DirectX 7 card fogs, which
   DOS-GL then keeps on the engine). The gain is spent on distance: HIGH sees
